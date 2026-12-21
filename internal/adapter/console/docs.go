@@ -425,7 +425,7 @@ export function verifyAuthWebhook(req, secret) {
   const sig = req.headers["x-auth-signature"];
   const expected = "sha256=" + crypto
     .createHmac("sha256", secret)
-    .update(`${ts}.${req.rawBody}`)
+    .update(ts + "." + req.rawBody)
     .digest("hex");
   return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig || ""));
 }</pre>
