@@ -27,6 +27,7 @@ import (
 	memrevocation "dex-auth/internal/adapter/revocation/memory"
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
 	"dex-auth/internal/adapter/revocation/upstash"
+	"dex-auth/internal/adapter/storage/hybrid"
 	"dex-auth/internal/adapter/storage/memory"
 	"dex-auth/internal/adapter/storage/sqlstore"
 	"dex-auth/internal/adapter/webhook"
@@ -58,19 +59,28 @@ func main() {
 	logger := observability.NewLogger(cfg.Logging, os.Stdout)
 	slog.SetDefault(logger)
 
-	// 1. Storage adapter (in-memory by default, or SQL via database/sql when driver is linked).
-	store, cleanupDB, err := initStorage(ctx, cfg.Storage)
-	if err != nil {
-		fatal(logger, "failed to init storage", err)
-	}
-	defer cleanupDB()
-
-	// 1b. Revocation store (in-memory by default, or Redis for JWT blacklist & session index).
+	// 1. Revocation store (in-memory by default, or Redis/Upstash for JWT blacklist & ephemeral sessions).
 	revStore, cleanupRev, err := initRevocation(ctx, logger, cfg.Revocation)
 	if err != nil {
 		fatal(logger, "failed to init revocation store", err)
 	}
 	defer cleanupRev()
+
+	// 1b. Storage adapter (Supabase PostgreSQL / SQLite / Memory).
+	// When Upstash Redis is active, skip ephemeral tables in SQL and store them in Upstash Redis via hybrid.Store.
+	upstashStore, useHybrid := revStore.(*upstash.Store)
+	baseStore, cleanupDB, err := initStorage(ctx, cfg.Storage, useHybrid)
+	if err != nil {
+		fatal(logger, "failed to init storage", err)
+	}
+	defer cleanupDB()
+
+	store := baseStore
+	if useHybrid {
+		refreshLifeHint, _ := config.ParseDuration(cfg.Expiry.RefreshTokenLifetime, 720*time.Hour)
+		store = hybrid.New(baseStore, upstashStore, refreshLifeHint)
+		logger.Info("hybrid storage enabled: persistent tables in SQL/Supabase, ephemeral sessions & tokens in Upstash Redis")
+	}
 
 	// Seed static OAuth2 clients (ignore ErrAlreadyExists on persistent restarts).
 	for _, c := range cfg.StaticClients {
@@ -229,7 +239,7 @@ func main() {
 
 	adminSvc := service.NewAdminService(store, authSvc, "1.0.0-clean")
 	var orgSvc *service.OrgService
-	if orgStore, ok := store.(domain.OrgStore); ok {
+	if orgStore, ok := baseStore.(domain.OrgStore); ok {
 		orgSvc = service.NewOrgService(orgStore)
 	}
 
@@ -351,7 +361,7 @@ func main() {
 	logger.Info("server stopped cleanly")
 }
 
-func initStorage(ctx context.Context, sc config.StorageConfig) (domain.Storage, func(), error) {
+func initStorage(ctx context.Context, sc config.StorageConfig, skipEphemeral bool) (domain.Storage, func(), error) {
 	switch sc.Type {
 	case "", "memory":
 		return memory.New(), func() {}, nil
@@ -365,6 +375,7 @@ func initStorage(ctx context.Context, sc config.StorageConfig) (domain.Storage, 
 			return nil, func() {}, err
 		}
 		st := sqlstore.New(db, sqlstore.Dialect(sc.Type))
+		st.SetSkipEphemeral(skipEphemeral)
 		if err := st.Migrate(ctx); err != nil {
 			_ = db.Close()
 			return nil, func() {}, err

@@ -171,6 +171,71 @@ func (s *Store) Ping(ctx context.Context) error {
 	return err
 }
 
+// --- Generic KV / Set helpers for Hybrid Ephemeral Session Storage ---
+
+func (s *Store) SetKV(ctx context.Context, key, value string, ttl time.Duration) error {
+	fullKey := s.prefix + key
+	if ttl > 0 {
+		secs := int64(ttl.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		_, err := s.exec(ctx, "SET", fullKey, value, "EX", strconv.FormatInt(secs, 10))
+		return err
+	}
+	_, err := s.exec(ctx, "SET", fullKey, value)
+	return err
+}
+
+func (s *Store) GetKV(ctx context.Context, key string) (string, bool, error) {
+	res, err := s.exec(ctx, "GET", s.prefix+key)
+	if err != nil {
+		return "", false, err
+	}
+	if res == nil {
+		return "", false, nil
+	}
+	str, ok := res.(string)
+	return str, ok, nil
+}
+
+func (s *Store) DelKV(ctx context.Context, key string) (bool, error) {
+	res, err := s.exec(ctx, "DEL", s.prefix+key)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.(float64)
+	return n > 0, nil
+}
+
+func (s *Store) SAddKV(ctx context.Context, setKey, member string) error {
+	_, err := s.exec(ctx, "SADD", s.prefix+setKey, member)
+	return err
+}
+
+func (s *Store) SRemKV(ctx context.Context, setKey, member string) error {
+	_, err := s.exec(ctx, "SREM", s.prefix+setKey, member)
+	return err
+}
+
+func (s *Store) SMembersKV(ctx context.Context, setKey string) ([]string, error) {
+	res, err := s.exec(ctx, "SMEMBERS", s.prefix+setKey)
+	if err != nil {
+		return nil, err
+	}
+	arr, ok := res.([]any)
+	if !ok {
+		return nil, nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if str, ok := item.(string); ok {
+			out = append(out, str)
+		}
+	}
+	return out, nil
+}
+
 // exec sends a Redis command array to the Upstash REST API:
 // POST <rest_url>  Authorization: Bearer <token>  Body: ["CMD", "arg1", ...]
 func (s *Store) exec(ctx context.Context, args ...string) (any, error) {

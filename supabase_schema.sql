@@ -1,6 +1,6 @@
--- Aegis Auth — Complete Multi-Tenant Supabase PostgreSQL Schema (14 tables)
--- Note: Aegis Auth automatically runs these migrations on startup when DATABASE_URL is set.
--- You can also execute this script directly in Supabase Dashboard -> SQL Editor.
+-- Aegis Auth — Clean Hybrid Multi-Tenant Supabase PostgreSQL Schema (9 persistent tables)
+-- Ephemeral OIDC sessions & tokens (auth_requests, auth_codes, refresh_tokens, offline_sessions,
+-- device_requests, device_tokens, JWT blacklist, global logout cutoff) are managed in Upstash Redis with TTL.
 
 -- 1. Developer accounts (auto-provisioned on Google / GitHub / OIDC login)
 CREATE TABLE IF NOT EXISTS developers (
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS org_members (
     PRIMARY KEY (org_id, developer_id)
 );
 
--- 4. Per-Organization / Developer Auth Configs (branding, token TTLs, approval behavior, CORS)
+-- 4. Per-Organization / Developer Auth Configs
 CREATE TABLE IF NOT EXISTS org_configs (
     org_id                    TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
     frontend_name             TEXT NOT NULL DEFAULT 'Aegis Auth',
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS org_configs (
     updated_at                BIGINT NOT NULL
 );
 
--- 5. Tenant-scoped OAuth2 Clients
+-- 5. Tenant-scoped OAuth2 Clients & Per-Service RBAC Permissions
 CREATE TABLE IF NOT EXISTS clients (
     id                  TEXT PRIMARY KEY,
     org_id              TEXT NOT NULL DEFAULT '',
@@ -78,60 +78,28 @@ CREATE TABLE IF NOT EXISTS connectors (
     config TEXT NOT NULL
 );
 
--- 8-14. OIDC Runtime State & Cryptographic Keys
-CREATE TABLE IF NOT EXISTS auth_requests (
-    id      TEXT PRIMARY KEY,
-    payload TEXT NOT NULL,
-    expiry  BIGINT NOT NULL
+-- 8. Tenant-scoped Outbound Webhooks (HMAC-SHA256 signed auth event subscribers)
+CREATE TABLE IF NOT EXISTS webhooks (
+    id     TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    url    TEXT NOT NULL,
+    secret TEXT NOT NULL DEFAULT '',
+    events TEXT NOT NULL DEFAULT '["*"]'
 );
 
-CREATE TABLE IF NOT EXISTS auth_codes (
-    id      TEXT PRIMARY KEY,
-    payload TEXT NOT NULL,
-    expiry  BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS refresh_tokens (
-    id      TEXT PRIMARY KEY,
-    payload TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS offline_sessions (
-    session_key TEXT PRIMARY KEY,
-    payload     TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS device_requests (
-    user_code TEXT PRIMARY KEY,
-    payload   TEXT NOT NULL,
-    expiry    BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS device_tokens (
-    device_code TEXT PRIMARY KEY,
-    payload     TEXT NOT NULL,
-    expiry      BIGINT NOT NULL
-);
-
+-- 9. Cryptographic RSA Signing Keys (auto-rotated)
 CREATE TABLE IF NOT EXISTS signing_keys (
     id      TEXT PRIMARY KEY,
     payload TEXT NOT NULL
 );
 
--- Idempotent column upgrades for existing tables
-ALTER TABLE clients    ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE passwords  ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE connectors ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
-
--- Standard Audit & Soft-Delete columns on all 15 tables
+-- Standard Audit & Soft-Delete columns on all 9 persistent tables
 DO $$
 DECLARE
     tbl TEXT;
     tables TEXT[] := ARRAY[
         'developers', 'organizations', 'org_members', 'org_configs',
-        'clients', 'passwords', 'connectors', 'webhooks',
-        'auth_requests', 'auth_codes', 'refresh_tokens', 'offline_sessions',
-        'device_requests', 'device_tokens', 'signing_keys'
+        'clients', 'passwords', 'connectors', 'webhooks', 'signing_keys'
     ];
 BEGIN
     FOREACH tbl IN ARRAY tables LOOP
@@ -152,28 +120,15 @@ CREATE INDEX IF NOT EXISTS idx_connectors_active    ON public.connectors(org_id)
 CREATE INDEX IF NOT EXISTS idx_webhooks_active      ON public.webhooks(org_id)    WHERE deleted_flag = FALSE;
 CREATE INDEX IF NOT EXISTS idx_developers_active    ON public.developers(email)   WHERE deleted_flag = FALSE;
 CREATE INDEX IF NOT EXISTS idx_organizations_active ON public.organizations(slug) WHERE deleted_flag = FALSE;
+CREATE INDEX IF NOT EXISTS idx_org_members_dev      ON public.org_members(developer_id);
 
--- Indexes for fast tenant-isolated lookups
-CREATE INDEX IF NOT EXISTS idx_clients_org       ON clients(org_id);
-CREATE INDEX IF NOT EXISTS idx_passwords_org     ON passwords(org_id);
-CREATE INDEX IF NOT EXISTS idx_connectors_org    ON connectors(org_id);
-CREATE INDEX IF NOT EXISTS idx_org_members_dev   ON org_members(developer_id);
-CREATE INDEX IF NOT EXISTS idx_developers_email  ON developers(email);
-
--- Security: Enable RLS on all public tables (blocks public Supabase Data API anon/authenticated
--- access to signing_keys, passwords, secrets, and tokens; Go backend connects via direct Postgres role).
-ALTER TABLE developers       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE organizations    ENABLE ROW LEVEL SECURITY;
-ALTER TABLE org_members      ENABLE ROW LEVEL SECURITY;
-ALTER TABLE org_configs      ENABLE ROW LEVEL SECURITY;
-ALTER TABLE clients          ENABLE ROW LEVEL SECURITY;
-ALTER TABLE passwords        ENABLE ROW LEVEL SECURITY;
-ALTER TABLE connectors       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE auth_requests    ENABLE ROW LEVEL SECURITY;
-ALTER TABLE auth_codes       ENABLE ROW LEVEL SECURITY;
-ALTER TABLE refresh_tokens   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE offline_sessions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE device_requests  ENABLE ROW LEVEL SECURITY;
-ALTER TABLE device_tokens    ENABLE ROW LEVEL SECURITY;
-ALTER TABLE signing_keys     ENABLE ROW LEVEL SECURITY;
-ALTER TABLE webhooks         ENABLE ROW LEVEL SECURITY;
+-- Security: Enable RLS on all 9 public tables (blocks public Supabase Data API access)
+ALTER TABLE developers    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_members   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_configs   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clients       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE passwords     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connectors    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signing_keys  ENABLE ROW LEVEL SECURITY;

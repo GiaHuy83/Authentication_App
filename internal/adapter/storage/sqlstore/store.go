@@ -27,8 +27,9 @@ const (
 
 // Store implements domain.Storage on top of Go's standard database/sql.
 type Store struct {
-	db      *sql.DB
-	dialect Dialect
+	db            *sql.DB
+	dialect       Dialect
+	skipEphemeral bool
 }
 
 // New wraps an open *sql.DB with the chosen SQL dialect.
@@ -37,6 +38,12 @@ func New(db *sql.DB, dialect Dialect) *Store {
 		dialect = DialectSQLite
 	}
 	return &Store{db: db, dialect: dialect}
+}
+
+// SetSkipEphemeral configures Migrate() to only create/upgrade the 9 persistent tables
+// (used when ephemeral OIDC sessions/tokens live in Upstash Redis via hybrid.Store).
+func (s *Store) SetSkipEphemeral(skip bool) {
+	s.skipEphemeral = skip
 }
 
 // rebind converts ? placeholders to $1, $2, ... for PostgreSQL.
@@ -74,34 +81,6 @@ func (s *Store) Migrate(ctx context.Context) error {
 			allowed_scopes TEXT NOT NULL DEFAULT '[]',
 			permissions TEXT NOT NULL DEFAULT '{}'
 		)`,
-		`CREATE TABLE IF NOT EXISTS auth_requests (
-			id TEXT PRIMARY KEY,
-			payload TEXT NOT NULL,
-			expiry BIGINT NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS auth_codes (
-			id TEXT PRIMARY KEY,
-			payload TEXT NOT NULL,
-			expiry BIGINT NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS refresh_tokens (
-			id TEXT PRIMARY KEY,
-			payload TEXT NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS offline_sessions (
-			session_key TEXT PRIMARY KEY,
-			payload TEXT NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS device_requests (
-			user_code TEXT PRIMARY KEY,
-			payload TEXT NOT NULL,
-			expiry BIGINT NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS device_tokens (
-			device_code TEXT PRIMARY KEY,
-			payload TEXT NOT NULL,
-			expiry BIGINT NOT NULL
-		)`,
 		`CREATE TABLE IF NOT EXISTS signing_keys (
 			id TEXT PRIMARY KEY,
 			payload TEXT NOT NULL
@@ -119,6 +98,13 @@ func (s *Store) Migrate(ctx context.Context) error {
 			type TEXT NOT NULL,
 			name TEXT NOT NULL,
 			config TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS webhooks (
+			id TEXT PRIMARY KEY,
+			org_id TEXT NOT NULL DEFAULT '',
+			url TEXT NOT NULL,
+			secret TEXT NOT NULL DEFAULT '',
+			events TEXT NOT NULL DEFAULT '["*"]'
 		)`,
 		`CREATE TABLE IF NOT EXISTS developers (
 			id TEXT PRIMARY KEY,
@@ -156,6 +142,39 @@ func (s *Store) Migrate(ctx context.Context) error {
 			updated_at BIGINT NOT NULL
 		)`,
 	}
+	ephemeralStmts := []string{
+		`CREATE TABLE IF NOT EXISTS auth_requests (
+			id TEXT PRIMARY KEY,
+			payload TEXT NOT NULL,
+			expiry BIGINT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS auth_codes (
+			id TEXT PRIMARY KEY,
+			payload TEXT NOT NULL,
+			expiry BIGINT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS refresh_tokens (
+			id TEXT PRIMARY KEY,
+			payload TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS offline_sessions (
+			session_key TEXT PRIMARY KEY,
+			payload TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS device_requests (
+			user_code TEXT PRIMARY KEY,
+			payload TEXT NOT NULL,
+			expiry BIGINT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS device_tokens (
+			device_code TEXT PRIMARY KEY,
+			payload TEXT NOT NULL,
+			expiry BIGINT NOT NULL
+		)`,
+	}
+	if !s.skipEphemeral {
+		stmts = append(stmts, ephemeralStmts...)
+	}
 	for _, stmt := range stmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("migrate: %w", err)
@@ -177,9 +196,13 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		auditTables := []string{
 			"developers", "organizations", "org_members", "org_configs",
-			"clients", "passwords", "connectors", "webhooks",
-			"auth_requests", "auth_codes", "refresh_tokens", "offline_sessions",
-			"device_requests", "device_tokens", "signing_keys",
+			"clients", "passwords", "connectors", "webhooks", "signing_keys",
+		}
+		if !s.skipEphemeral {
+			auditTables = append(auditTables,
+				"auth_requests", "auth_codes", "refresh_tokens",
+				"offline_sessions", "device_requests", "device_tokens",
+			)
 		}
 		for _, tbl := range auditTables {
 			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS create_datetime TIMESTAMPTZ NOT NULL DEFAULT NOW()`)
