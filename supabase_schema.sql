@@ -118,27 +118,32 @@ CREATE TABLE IF NOT EXISTS signing_keys (
     payload TEXT NOT NULL
 );
 
--- 15. Tenant-scoped Outbound Webhooks (HMAC-SHA256 signed auth event subscribers)
-CREATE TABLE IF NOT EXISTS webhooks (
-    id     TEXT PRIMARY KEY,
-    org_id TEXT NOT NULL DEFAULT '',
-    url    TEXT NOT NULL,
-    secret TEXT NOT NULL DEFAULT '',
-    events TEXT NOT NULL DEFAULT '["*"]'
-);
-
 -- Idempotent column upgrades for existing tables
-ALTER TABLE clients    ADD COLUMN IF NOT EXISTS org_id              TEXT NOT NULL DEFAULT '';
-ALTER TABLE clients    ADD COLUMN IF NOT EXISTS allowed_grant_types TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE clients    ADD COLUMN IF NOT EXISTS allowed_scopes      TEXT NOT NULL DEFAULT '[]';
-ALTER TABLE clients    ADD COLUMN IF NOT EXISTS permissions         TEXT NOT NULL DEFAULT '{}';
-ALTER TABLE passwords  ADD COLUMN IF NOT EXISTS org_id              TEXT NOT NULL DEFAULT '';
-ALTER TABLE connectors ADD COLUMN IF NOT EXISTS org_id              TEXT NOT NULL DEFAULT '';
+ALTER TABLE clients    ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE passwords  ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE connectors ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
 
 -- Indexes for fast tenant-isolated lookups
 CREATE INDEX IF NOT EXISTS idx_clients_org       ON clients(org_id);
 CREATE INDEX IF NOT EXISTS idx_passwords_org     ON passwords(org_id);
 CREATE INDEX IF NOT EXISTS idx_connectors_org    ON connectors(org_id);
-CREATE INDEX IF NOT EXISTS idx_webhooks_org      ON webhooks(org_id);
 CREATE INDEX IF NOT EXISTS idx_org_members_dev   ON org_members(developer_id);
 CREATE INDEX IF NOT EXISTS idx_developers_email  ON developers(email);
+
+-- Security: Enable RLS on all public tables (blocks public Supabase Data API anon/authenticated
+-- access to signing_keys, passwords, secrets, and tokens; Go backend connects via direct Postgres role).
+ALTER TABLE developers       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE organizations    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_members      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_configs      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clients          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE passwords        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connectors       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auth_requests    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auth_codes       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE refresh_tokens   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE offline_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE device_requests  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE device_tokens    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signing_keys     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhooks         ENABLE ROW LEVEL SECURITY;

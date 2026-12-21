@@ -385,6 +385,61 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return fmt.Sprintf(`{"deleted":true,"id":%q}`, args.ID), false
 
+	case "get_service_permissions":
+		var args struct {
+			ClientID string `json:"client_id"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil || args.ClientID == "" {
+			return "client_id is required", true
+		}
+		body, err := s.doHTTP(ctx, http.MethodGet, "/console/api/clients/"+url.PathEscape(args.ClientID), true, nil)
+		if err != nil {
+			return err.Error(), true
+		}
+		return body, false
+
+	case "configure_service_permissions":
+		var args struct {
+			ClientID          string              `json:"client_id"`
+			AllowedGrantTypes []string            `json:"allowed_grant_types,omitempty"`
+			AllowedScopes     []string            `json:"allowed_scopes,omitempty"`
+			TrustedPeers      []string            `json:"trusted_peers,omitempty"`
+			RolePermissions   map[string][]string `json:"role_permissions,omitempty"` // role name -> permissions (normalized to "group:<role>" unless "*" or already prefixed)
+			Permissions       map[string][]string `json:"permissions,omitempty"`      // raw subject (userID / "group:<role>" / "*") -> permissions
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil || args.ClientID == "" {
+			return "client_id is required", true
+		}
+		mergedPerms := make(map[string][]string)
+		for k, v := range args.Permissions {
+			mergedPerms[k] = v
+		}
+		for role, perms := range args.RolePermissions {
+			key := role
+			if role != "*" && !strings.HasPrefix(role, "group:") {
+				key = "group:" + role
+			}
+			mergedPerms[key] = perms
+		}
+		patch := map[string]any{}
+		if args.AllowedGrantTypes != nil {
+			patch["allowed_grant_types"] = args.AllowedGrantTypes
+		}
+		if args.AllowedScopes != nil {
+			patch["allowed_scopes"] = args.AllowedScopes
+		}
+		if args.TrustedPeers != nil {
+			patch["trusted_peers"] = args.TrustedPeers
+		}
+		if len(mergedPerms) > 0 {
+			patch["permissions"] = mergedPerms
+		}
+		body, err := s.doHTTP(ctx, http.MethodPut, "/console/api/clients/"+url.PathEscape(args.ClientID), true, patch)
+		if err != nil {
+			return err.Error(), true
+		}
+		return body, false
+
 	case "create_local_user":
 		var args struct {
 			Email    string `json:"email"`
@@ -643,6 +698,31 @@ func toolDefinitions() []map[string]any {
 				"type":       "object",
 				"required":   []string{"id"},
 				"properties": map[string]any{"id": map[string]any{"type": "string"}},
+			},
+		},
+		{
+			"name":        "get_service_permissions",
+			"description": "Inspect a registered service/client's current allowed_grant_types, allowed_scopes, trusted_peers, and RBAC role permissions.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"required":   []string{"client_id"},
+				"properties": map[string]any{"client_id": map[string]any{"type": "string"}},
+			},
+		},
+		{
+			"name":        "configure_service_permissions",
+			"description": "Sync roles, fine-grained RBAC permissions, allowed_grant_types, allowed_scopes, and trusted_peers discovered from a developer's codebase into an OAuth2 client/service.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"client_id"},
+				"properties": map[string]any{
+					"client_id":           map[string]any{"type": "string", "description": "Target OAuth2 client/service ID"},
+					"allowed_grant_types": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "e.g. ['authorization_code','refresh_token','password','urn:ietf:params:oauth:grant-type:token-exchange']"},
+					"allowed_scopes":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Restrict allowed OAuth scopes for this service"},
+					"trusted_peers":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Client IDs allowed to exchange tokens targeting this service"},
+					"role_permissions":    map[string]any{"type": "object", "description": "Map of role name -> permission list (e.g. {'admin': ['orders:read','orders:write'], 'customer': ['orders:read']})"},
+					"permissions":         map[string]any{"type": "object", "description": "Raw RBAC map of user_id / 'group:<role>' / '*' -> permission list"},
+				},
 			},
 		},
 		{
