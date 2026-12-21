@@ -28,7 +28,6 @@ type Config struct {
 	SkipApproval      bool                    `json:"skip_approval_screen"`
 	EnablePasswordDB  bool                    `json:"enable_password_db"`
 	PasswordConnector string                  `json:"password_connector,omitempty"` // e.g. "local" to enable grant_type=password (ROPC)
-	EnableMockIdP     bool                    `json:"enable_mock_idp"`
 	Logging           observability.LogConfig `json:"logging"`
 	Storage           StorageConfig           `json:"storage"`
 	Revocation        RevocationConfig        `json:"revocation"`
@@ -83,18 +82,17 @@ type PasswordConfig struct {
 	UserID   string `json:"user_id"`
 }
 
-// Default returns a ready-to-run local development configuration.
+// Default returns clean production-safe defaults with zero mock data or hardcoded credentials.
 func Default() Config {
 	return Config{
-		Issuer:           "http://127.0.0.1:5556",
-		ListenAddr:       "127.0.0.1:5556",
-		AdminListenAddr:  "127.0.0.1:5557",
-		AdminToken:       "dev-admin-token",
+		Issuer:            "http://127.0.0.1:5556",
+		ListenAddr:        "127.0.0.1:5556",
+		AdminListenAddr:   "",
+		AdminToken:        "",
 		FrontendName:      "Aegis Auth",
 		SkipApproval:      false,
 		EnablePasswordDB:  true,
 		PasswordConnector: "local",
-		EnableMockIdP:     true,
 		Logging: observability.LogConfig{
 			Level:     "info",
 			Format:    "json",
@@ -120,27 +118,8 @@ func Default() Config {
 			RefreshTokenReuseWindow: "3s",
 			RefreshTokenLifetime:    "720h",
 		},
-		StaticClients: []ClientConfig{
-			{
-				ID:           "example-app",
-				Secret:       "example-app-secret",
-				Name:         "Example Web App",
-				RedirectURIs: []string{"http://127.0.0.1:5555/callback"},
-			},
-			{
-				ID:     "example-cli",
-				Name:   "Example Public CLI",
-				Public: true,
-			},
-		},
-		StaticPasswords: []PasswordConfig{
-			{
-				Email:    "admin@example.com",
-				Password: "password",
-				Username: "admin",
-				UserID:   "08a8684b-db88-4b73-90a9-3cd1661f5466",
-			},
-		},
+		StaticClients:   []ClientConfig{},
+		StaticPasswords: []PasswordConfig{},
 	}
 }
 

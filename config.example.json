@@ -1,19 +1,12 @@
 {
   "issuer": "http://127.0.0.1:5556",
   "listen_addr": "127.0.0.1:5556",
-  "admin_listen_addr": "127.0.0.1:5557",
-  "admin_token": "dev-admin-token",
+  "admin_listen_addr": "",
+  "admin_token": "${ADMIN_TOKEN}",
   "frontend_name": "Aegis Auth",
   "skip_approval_screen": false,
   "enable_password_db": true,
   "password_connector": "local",
-  "enable_mock_idp": true,
-  "grpc": {
-    "addr": "",
-    "tls_cert": "",
-    "tls_key": "",
-    "tls_client_ca": ""
-  },
   "logging": {
     "level": "info",
     "format": "json",
@@ -41,28 +34,8 @@
     "refresh_token_reuse_window": "3s",
     "refresh_token_lifetime": "720h"
   },
-  "static_clients": [
-    {
-      "id": "example-app",
-      "secret": "example-app-secret",
-      "name": "Example Web App",
-      "redirect_uris": [
-        "http://127.0.0.1:5555/callback"
-      ]
-    },
-    {
-      "id": "example-cli",
-      "name": "Example Public CLI",
-      "public": true
-    }
-  ],
-  "static_passwords": [
-    {
-      "email": "admin@example.com",
-      "password": "password",
-      "username": "admin",
-      "user_id": "08a8684b-db88-4b73-90a9-3cd1661f5466"
-    }
-  ],
-  "connectors": []
+  "static_clients": [],
+  "static_passwords": [],
+  "connectors": [],
+  "webhooks": []
 }

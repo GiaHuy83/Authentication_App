@@ -10,7 +10,6 @@ import (
 	"dex-auth/internal/adapter/connector/facebook"
 	"dex-auth/internal/adapter/connector/github"
 	"dex-auth/internal/adapter/connector/local"
-	"dex-auth/internal/adapter/connector/mock"
 	"dex-auth/internal/adapter/connector/oidc"
 	"dex-auth/internal/domain"
 )
@@ -41,10 +40,6 @@ func NewDefaultFactory(store domain.Storage, httpClient *http.Client) *Factory {
 
 	f.Register("local", func(_ context.Context, spec Spec) (domain.Connector, error) {
 		return local.New(spec.ID, spec.Name, store), nil
-	})
-
-	f.Register("mock", func(_ context.Context, spec Spec) (domain.Connector, error) {
-		return mock.New(spec.ID, spec.Name), nil
 	})
 
 	f.Register("oidc", func(ctx context.Context, spec Spec) (domain.Connector, error) {

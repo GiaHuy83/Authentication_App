@@ -196,14 +196,16 @@ func (h *Handler) handleDocs(w http.ResponseWriter, r *http.Request) {
 		title = "MCP Server Guide (MCP_GUIDE.md)"
 	}
 	raw, err := os.ReadFile(target)
-	content := string(raw)
 	if err != nil {
-		content = "# " + title + "\n\nIssuer: " + h.issuerURL + "\nDiscovery: " + h.issuerURL + "/.well-known/openid-configuration\nMCP Endpoint: " + h.issuerURL + "/mcp\n"
+		writeJSON(w, http.StatusNotFound, map[string]string{
+			"error": "documentation file not available on server: " + target + " (" + err.Error() + ")",
+		})
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
 		"file":    target,
 		"title":   title,
-		"content": content,
+		"content": string(raw),
 	})
 }
 

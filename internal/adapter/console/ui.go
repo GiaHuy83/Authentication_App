@@ -332,7 +332,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <details style="border-top:1px solid var(--border);padding-top:0.85rem">
       <summary style="cursor:pointer;font-size:0.8rem;color:var(--muted)">Bootstrap / Fallback with Admin Token</summary>
       <label for="tokenInput">Admin Bearer Token</label>
-      <input id="tokenInput" type="password" placeholder="dev-admin-token" onkeydown="if(event.key==='Enter')unlockWithToken()">
+      <input id="tokenInput" type="password" placeholder="Enter your ADMIN_TOKEN" onkeydown="if(event.key==='Enter')unlockWithToken()">
       <div class="row" style="margin-top:0.75rem">
         <button class="btn secondary" style="width:100%" onclick="unlockWithToken()">Unlock with Admin Token &rarr;</button>
       </div>
@@ -870,10 +870,20 @@ let monLastSnapshot = null;
 
 function toast(msg, isErr) {
   const el = document.getElementById("toast");
+  if (!el) return;
   el.textContent = msg;
   el.className = "msg " + (isErr ? "err" : "ok");
-  setTimeout(() => { el.className = "msg"; }, 4200);
+  setTimeout(() => { el.className = "msg"; }, 4800);
 }
+
+// Global error boundary: catch unexpected runtime/promise exceptions without crashing the UI.
+window.addEventListener("error", (ev) => {
+  toast("Runtime error: " + (ev.message || "unexpected exception"), true);
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  const reason = ev.reason && ev.reason.message ? ev.reason.message : String(ev.reason || "unhandled promise rejection");
+  toast("Request error: " + reason, true);
+});
 
 async function api(path, opts = {}) {
   const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
@@ -887,11 +897,12 @@ async function api(path, opts = {}) {
 }
 
 async function loadLoginProviders() {
+  const wrap = document.getElementById("providerButtons");
   try {
     const res = await fetch("/console/providers");
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     const list = data.providers || [];
-    const wrap = document.getElementById("providerButtons");
     if (!list.length) {
       wrap.innerHTML = '<p style="color:var(--muted);font-size:0.84rem">No OAuth providers configured yet. Sign in with Admin Token below to add Google or GitHub.</p>';
       return;
@@ -900,7 +911,12 @@ async function loadLoginProviders() {
       '<button class="btn" style="width:100%;margin-bottom:0.6rem;display:flex;justify-content:space-between;align-items:center" onclick="startConsoleOAuthLogin(\'' + esc(p.id) + '\')">' +
       '<span>Continue with ' + esc(p.name) + '</span><span>&rarr;</span></button>'
     ).join("");
-  } catch {}
+  } catch (e) {
+    if (wrap) {
+      wrap.innerHTML = '<p style="color:#b91c1c;font-size:0.84rem">Failed to load login providers: ' + esc(e.message) + '</p>';
+    }
+    toast("Failed to load providers: " + e.message, true);
+  }
 }
 
 async function startConsoleOAuthLogin(connectorID) {
@@ -1359,10 +1375,12 @@ async function loadDocMarkdown(fileKey) {
   out.textContent = "Loading...";
   try {
     const res = await fetch("/console/docs?file=" + encodeURIComponent(fileKey));
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
     out.textContent = data.content || "";
   } catch (e) {
-    out.textContent = "Failed to load docs: " + e.message;
+    out.textContent = "Error loading documentation: " + e.message;
+    toast("Docs error: " + e.message, true);
   }
 }
 
@@ -1585,10 +1603,12 @@ async function loadDocMarkdown(fileKey) {
   out.textContent = "Loading...";
   try {
     const res = await fetch("/console/docs?file=" + encodeURIComponent(fileKey));
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
     out.textContent = data.content || "";
   } catch (e) {
-    out.textContent = "Failed to load docs: " + e.message;
+    out.textContent = "Error loading documentation: " + e.message;
+    toast("Docs error: " + e.message, true);
   }
 }
 
@@ -1933,7 +1953,11 @@ function esc(s) {
       currentDev = me.developer;
       isSuperAdmin = !!me.is_super_admin;
       enterWorkspace(true);
-    } catch { adminToken = ""; }
+    } catch (e) {
+      adminToken = "";
+      sessionStorage.removeItem("aegis_console_token");
+      toast("Session expired or invalid: " + e.message, true);
+    }
   }
   if (window.location.hash === "#playground") {
     if (document.getElementById("workspace").style.display === "none") enterWorkspace(false);

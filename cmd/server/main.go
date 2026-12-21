@@ -18,7 +18,6 @@ import (
 	adminadapter "dex-auth/internal/adapter/admin"
 	"dex-auth/internal/adapter/connector"
 	"dex-auth/internal/adapter/connector/local"
-	"dex-auth/internal/adapter/connector/mock"
 	"dex-auth/internal/adapter/connector/oidc"
 	"dex-auth/internal/adapter/console"
 	"dex-auth/internal/adapter/grpcserver"
@@ -134,30 +133,34 @@ func main() {
 
 	if cfg.EnablePasswordDB {
 		if err := reg.Register(local.New("local", "Email & Password", store)); err != nil {
-			fatal(logger, "failed to register local connector", err)
-		}
-	}
-	if cfg.EnableMockIdP {
-		if err := reg.Register(mock.New("mock", "Mock Federated IdP")); err != nil {
-			fatal(logger, "failed to register mock connector", err)
+			logger.Error("failed to register local connector", slog.Any("error", err))
 		}
 	}
 	for _, spec := range cfg.Connectors {
 		conn, err := factory.Build(ctx, spec)
 		if err != nil {
-			fatal(logger, "failed to build connector "+spec.ID, err)
+			logger.Error("skipping failed connector on startup (server stays healthy)",
+				slog.String("connector_id", spec.ID),
+				slog.String("connector_type", spec.Type),
+				slog.Any("error", err),
+			)
+			continue
 		}
 		if err := reg.Register(conn); err != nil {
-			fatal(logger, "failed to register connector "+spec.ID, err)
+			logger.Error("failed to register connector", slog.String("connector_id", spec.ID), slog.Any("error", err))
 		}
 	}
 	for _, oc := range cfg.OIDCConnectors {
 		conn, err := oidc.New(ctx, oc, nil)
 		if err != nil {
-			fatal(logger, "failed to init oidc connector "+oc.ID, err)
+			logger.Error("skipping failed oidc connector on startup (server stays healthy)",
+				slog.String("connector_id", oc.ID),
+				slog.Any("error", err),
+			)
+			continue
 		}
 		if err := reg.Register(conn); err != nil {
-			fatal(logger, "failed to register oidc connector "+oc.ID, err)
+			logger.Error("failed to register oidc connector", slog.String("connector_id", oc.ID), slog.Any("error", err))
 		}
 	}
 
