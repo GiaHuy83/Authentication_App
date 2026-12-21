@@ -309,7 +309,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <h1>{{.IssuerName}} <span class="pill">Console</span></h1>
   </div>
   <div class="row">
-    <a href="/docs" class="btn secondary sm">Docs &amp; Guide</a>
+    <button class="btn secondary sm" onclick="openDocsView()">Docs &amp; Guide</button>
     <select id="orgSwitcher" style="display:none;width:auto;padding:0.35rem 0.65rem;font-size:0.8rem" onchange="onSwitchOrg()"></select>
     <span id="authStatus" class="pill">Locked</span>
     <button id="lockBtn" class="btn secondary sm" style="display:none" onclick="lockConsole()">Lock</button>
@@ -353,6 +353,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
       <button class="tab" data-tab="connectors" onclick="switchTab('connectors')">Connectors (IdPs)</button>
       <button class="tab" data-tab="users" onclick="switchTab('users')">Users &amp; Sessions</button>
       <button class="tab" data-tab="playground" onclick="switchTab('playground')">OIDC Playground</button>
+      <button class="tab" data-tab="docs" onclick="switchTab('docs')">Documentation &amp; Guide</button>
       <button id="tabBtnMonitoring" class="tab" data-tab="monitoring" style="display:none" onclick="switchTab('monitoring')">Monitoring (Owner)</button>
     </div>
 
@@ -613,6 +614,176 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
       </div>
     </section>
 
+    <!-- TAB 4B: Documentation & Implementation Guides (Publicly accessible) -->
+    <section id="tab-docs" class="panel">
+      <div class="grid">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+            <h3 style="margin:0">Implementation Guide (Code Snippets)</h3>
+            <button class="btn secondary sm" onclick="copyText(document.getElementById('docSnippetCode').textContent)">Copy Code</button>
+          </div>
+          <p style="color:var(--muted);font-size:0.84rem;margin-top:0">Ready-to-paste integration code pre-filled with your live Issuer URL.</p>
+          <div class="row" style="margin-bottom:0.75rem">
+            <select id="docFramework" style="max-width:260px" onchange="renderDocSnippet()">
+              <option value="nextjs">Next.js (Auth.js / NextAuth)</option>
+              <option value="express">Node.js / Express (Verify Webhook)</option>
+              <option value="go">Go (OIDC + /webhook/verify)</option>
+              <option value="fastapi">Python / FastAPI (Bearer Verify)</option>
+              <option value="nginx">Nginx (auth_request Gateway)</option>
+              <option value="grpc">gRPC (/api.Aegis/VerifyToken)</option>
+            </select>
+            <input id="docClientID" placeholder="client_id (e.g. my-app)" style="max-width:200px" oninput="renderDocSnippet()">
+          </div>
+          <pre id="docSnippetCode"></pre>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+            <h3 style="margin:0">MCP Server for AI Agents (<code>/mcp</code>)</h3>
+            <button class="btn secondary sm" onclick="copyText(document.getElementById('docMcpJson').textContent)">Copy JSON</button>
+          </div>
+          <p style="color:var(--muted);font-size:0.84rem;margin-top:0">Connect <strong>Cursor, Antigravity, or Claude Code</strong> directly to this server (zero local build) to auto-create clients, sync RBAC permissions, configure Google/GitHub, and register webhooks.</p>
+          <pre id="docMcpJson"></pre>
+          <div style="margin-top:0.85rem;font-size:0.8rem;color:var(--muted)">
+            <strong>11 Built-in Tools:</strong>
+            <code>get_oidc_discovery</code>, <code>setup_app_client</code>, <code>list_clients</code>, <code>delete_client</code>, <code>get_service_permissions</code>, <code>configure_service_permissions</code>, <code>create_local_user</code>, <code>configure_connector</code>, <code>register_webhook</code>, <code>verify_token</code>, <code>generate_integration_snippet</code>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:0.75rem">
+          <div class="row">
+            <h3 style="margin:0">Full Documentation Reference</h3>
+            <button class="btn secondary sm" onclick="loadDocMarkdown('ai')">AI_GUIDE.md</button>
+            <button class="btn secondary sm" onclick="loadDocMarkdown('mcp')">MCP_GUIDE.md</button>
+          </div>
+          <button class="btn sm" onclick="copyText(document.getElementById('docMarkdownOut').textContent)">Copy Full Markdown</button>
+        </div>
+        <pre id="docMarkdownOut" style="max-height:520px;white-space:pre-wrap">Loading documentation...</pre>
+      </div>
+    </section>
+
+    <!-- TAB 5: Super-Admin Only Monitoring Dashboard -->
+    <section id="tab-monitoring" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <h3 style="margin:0 0 0.25rem">Live Production Telemetry</h3>
+            <div class="row" style="font-size:0.8rem">
+              <span id="monStorageBadge" class="pill">Storage: &mdash;</span>
+              <span id="monRedisBadge" class="pill">Redis: &mdash;</span>
+              <span id="monUptimeBadge" class="pill">Uptime: &mdash;</span>
+            </div>
+          </div>
+          <div class="row">
+            <label class="row" style="margin:0;font-size:0.8rem;cursor:pointer">
+              <input id="monAutoRefresh" type="checkbox" checked style="width:auto"> Auto (5s)
+            </label>
+            <button class="btn secondary sm" onclick="loadMonitoring()">Refresh</button>
+            <a class="btn secondary sm" href="/metrics" target="_blank" style="text-decoration:none">Raw /metrics</a>
+            <button class="btn sm" onclick="downloadMonitoringJSON()">Export JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Total HTTP Requests</div><div id="mTotalReq" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Total gRPC Calls</div><div id="mGRPCTotal" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">P95 Latency</div><div id="mP95" class="stat-val">0 ms</div></div>
+        <div class="stat"><div class="stat-label">In-Flight</div><div id="mInFlight" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Rate Limited (429)</div><div id="mRate429" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Goroutines</div><div id="mGoroutines" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Heap Memory</div><div id="mHeap" class="stat-val">0 MB</div></div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h3>Request Throughput Trend (Live)</h3>
+          <svg id="monSparkline" viewBox="0 0 420 110" style="width:100%;height:120px;background:rgba(4,7,15,0.65);border:1px solid var(--border);border-radius:12px"></svg>
+          <p id="monAvgNote" style="color:var(--muted);font-size:0.78rem;margin:0.5rem 0 0">Collecting samples every 5 seconds...</p>
+        </div>
+
+        <div class="card">
+          <h3>Latency Distribution (Histogram)</h3>
+          <div id="monLatencyBars"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Traffic Breakdown by Route &amp; Status</h3>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>Method</th><th>Route</th><th>Status</th><th>Requests</th><th style="width:30%">Share</th></tr></thead>
+            <tbody id="monRoutesTable"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+          <h3 style="margin:0">gRPC RPC Telemetry (<code>/api.Aegis/*</code>)</h3>
+          <span id="monGRPCAvgBadge" class="pill">Avg gRPC latency: 0 ms</span>
+        </div>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>RPC Method</th><th>gRPC Status</th><th>Calls</th><th style="width:30%">Share</th></tr></thead>
+            <tbody id="monGRPCTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4B: Documentation & Implementation Guides (Publicly accessible) -->
+    <section id="tab-docs" class="panel">
+      <div class="grid">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+            <h3 style="margin:0">Implementation Guide (Code Snippets)</h3>
+            <button class="btn secondary sm" onclick="copyText(document.getElementById('docSnippetCode').textContent)">Copy Code</button>
+          </div>
+          <p style="color:var(--muted);font-size:0.84rem;margin-top:0">Ready-to-paste integration code pre-filled with your live Issuer URL.</p>
+          <div class="row" style="margin-bottom:0.75rem">
+            <select id="docFramework" style="max-width:260px" onchange="renderDocSnippet()">
+              <option value="nextjs">Next.js (Auth.js / NextAuth)</option>
+              <option value="express">Node.js / Express (Verify Webhook)</option>
+              <option value="go">Go (OIDC + /webhook/verify)</option>
+              <option value="fastapi">Python / FastAPI (Bearer Verify)</option>
+              <option value="nginx">Nginx (auth_request Gateway)</option>
+              <option value="grpc">gRPC (/api.Aegis/VerifyToken)</option>
+            </select>
+            <input id="docClientID" placeholder="client_id (e.g. my-app)" style="max-width:200px" oninput="renderDocSnippet()">
+          </div>
+          <pre id="docSnippetCode"></pre>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+            <h3 style="margin:0">MCP Server for AI Agents (<code>/mcp</code>)</h3>
+            <button class="btn secondary sm" onclick="copyText(document.getElementById('docMcpJson').textContent)">Copy JSON</button>
+          </div>
+          <p style="color:var(--muted);font-size:0.84rem;margin-top:0">Connect <strong>Cursor, Antigravity, or Claude Code</strong> directly to this server (zero local build) to auto-create clients, sync RBAC permissions, configure Google/GitHub, and register webhooks.</p>
+          <pre id="docMcpJson"></pre>
+          <div style="margin-top:0.85rem;font-size:0.8rem;color:var(--muted)">
+            <strong>11 Built-in Tools:</strong>
+            <code>get_oidc_discovery</code>, <code>setup_app_client</code>, <code>list_clients</code>, <code>delete_client</code>, <code>get_service_permissions</code>, <code>configure_service_permissions</code>, <code>create_local_user</code>, <code>configure_connector</code>, <code>register_webhook</code>, <code>verify_token</code>, <code>generate_integration_snippet</code>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:0.75rem">
+          <div class="row">
+            <h3 style="margin:0">Full Documentation Reference</h3>
+            <button class="btn secondary sm" onclick="loadDocMarkdown('ai')">AI_GUIDE.md</button>
+            <button class="btn secondary sm" onclick="loadDocMarkdown('mcp')">MCP_GUIDE.md</button>
+          </div>
+          <button class="btn sm" onclick="copyText(document.getElementById('docMarkdownOut').textContent)">Copy Full Markdown</button>
+        </div>
+        <pre id="docMarkdownOut" style="max-height:520px;white-space:pre-wrap">Loading documentation...</pre>
+      </div>
+    </section>
+
     <!-- TAB 5: Super-Admin Only Monitoring Dashboard -->
     <section id="tab-monitoring" class="panel">
       <div class="card">
@@ -774,6 +945,13 @@ async function unlockWithToken() {
 function openPlaygroundOnly() {
   enterWorkspace(false);
   switchTab("playground");
+}
+
+function openDocsView() {
+  if (document.getElementById("workspace").style.display === "none") {
+    enterWorkspace(false);
+  }
+  switchTab("docs");
 }
 
 function lockConsole() {
@@ -952,6 +1130,11 @@ async function removeMember(devID) {
 function switchTab(name) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + name));
+  if (name === "docs") {
+    renderDocSnippet();
+    renderMcpConfig();
+    loadDocMarkdown("ai");
+  }
   if (name === "monitoring" && isSuperAdmin) {
     loadMonitoring();
     if (!monTimer) {
@@ -1058,6 +1241,355 @@ function formatUptime(sec) {
   const m = Math.floor((s % 3600) / 60);
   const rem = s % 60;
   return h > 0 ? (h + "h " + m + "m") : (m > 0 ? (m + "m " + rem + "s") : (rem + "s"));
+}
+
+function renderMcpConfig() {
+  const el = document.getElementById("docMcpJson");
+  if (!el) return;
+  el.textContent = JSON.stringify({
+    mcpServers: {
+      "aegis-auth": {
+        url: ISSUER + "/mcp",
+        headers: {
+          Authorization: "Bearer <YOUR_ADMIN_TOKEN>"
+        }
+      }
+    }
+  }, null, 2);
+}
+
+function renderDocSnippet() {
+  const el = document.getElementById("docSnippetCode");
+  if (!el) return;
+  const fw = document.getElementById("docFramework").value;
+  const cid = (document.getElementById("docClientID").value || "my-app").trim();
+  const snippets = {
+    nextjs: [
+      "// Next.js / Auth.js (NextAuth v5) custom OIDC provider",
+      "{",
+      '  id: "aegis-auth",',
+      '  name: "Sign in",',
+      '  type: "oidc",',
+      '  issuer: "' + ISSUER + '",',
+      '  clientId: process.env.AUTH_CLIENT_ID || "' + cid + '",',
+      "  clientSecret: process.env.AUTH_CLIENT_SECRET,",
+      '  authorization: { params: { scope: "openid email profile groups offline_access" } }',
+      "}"
+    ].join("\n"),
+    express: [
+      "// Express middleware calling /webhook/verify (RS256 + Upstash blacklist + RBAC)",
+      "function requireAuth(requiredPerm) {",
+      "  return async (req, res, next) => {",
+      '    const r = await fetch("' + ISSUER + '/webhook/verify", {',
+      '      method: "POST",',
+      '      headers: { "Content-Type": "application/json" },',
+      "      body: JSON.stringify({",
+      '        token: (req.headers.authorization || "").replace(/^Bearer\\s+/i, ""),',
+      "        required_permission: requiredPerm",
+      "      })",
+      "    });",
+      "    if (!r.ok) return res.status(r.status).json(await r.json());",
+      "    req.user = await r.json();",
+      "    next();",
+      "  };",
+      "}"
+    ].join("\n"),
+    go: [
+      "// Go HTTP middleware verifying Bearer JWT via /webhook/verify",
+      'req, _ := http.NewRequestWithContext(ctx, "GET", "' + ISSUER + '/webhook/verify?required_permission=orders:read", nil)',
+      'req.Header.Set("Authorization", r.Header.Get("Authorization"))',
+      "resp, err := http.DefaultClient.Do(req)",
+      "if err != nil || resp.StatusCode != 200 {",
+      '    http.Error(w, "unauthorized", http.StatusUnauthorized)',
+      "    return",
+      "}",
+      'userID := resp.Header.Get("X-Auth-User-ID")'
+    ].join("\n"),
+    fastapi: [
+      "# Python / FastAPI dependency verifying JWT via /webhook/verify",
+      "import httpx",
+      "from fastapi import Header, HTTPException",
+      "",
+      "async def require_auth(authorization: str = Header(...)):",
+      "    async with httpx.AsyncClient() as client:",
+      "        r = await client.get(",
+      '            "' + ISSUER + '/webhook/verify",',
+      '            headers={"Authorization": authorization},',
+      '            params={"required_permission": "items:read"},',
+      "        )",
+      "    if r.status_code != 200:",
+      '        raise HTTPException(status_code=r.status_code, detail="Unauthorized")',
+      "    return r.json()"
+    ].join("\n"),
+    nginx: [
+      "# Nginx auth_request delegation to Aegis Auth",
+      "location = /_auth_verify {",
+      "    internal;",
+      "    proxy_pass " + ISSUER + "/webhook/verify?required_permission=api:read;",
+      "    proxy_pass_request_body off;",
+      '    proxy_set_header Content-Length "";',
+      "    proxy_set_header Authorization $http_authorization;",
+      "}",
+      "location /api/ {",
+      "    auth_request /_auth_verify;",
+      "    auth_request_set $auth_user $upstream_http_x_auth_user_id;",
+      "    proxy_set_header X-Auth-User-ID $auth_user;",
+      "    proxy_pass http://backend_upstream;",
+      "}"
+    ].join("\n"),
+    grpc: [
+      "// Microservice gRPC token + RBAC verification (/api.Aegis/VerifyToken)",
+      "// Protocol: HTTP/2 + 5-byte gRPC length-prefixed JSON framing (mTLS)",
+      "POST /api.Aegis/VerifyToken",
+      "Content-Type: application/grpc+json",
+      "",
+      "{",
+      '  "token": "<USER_ACCESS_JWT>",',
+      '  "required_permissions": ["orders:write"],',
+      '  "required_audience": "' + cid + '"',
+      "}"
+    ].join("\n")
+  };
+  el.textContent = snippets[fw] || "";
+}
+
+async function loadDocMarkdown(fileKey) {
+  const out = document.getElementById("docMarkdownOut");
+  if (!out) return;
+  out.textContent = "Loading...";
+  try {
+    const res = await fetch("/console/docs?file=" + encodeURIComponent(fileKey));
+    const data = await res.json();
+    out.textContent = data.content || "";
+  } catch (e) {
+    out.textContent = "Failed to load docs: " + e.message;
+  }
+}
+
+function downloadMonitoringJSON() {
+  if (!monLastSnapshot) return;
+  const blob = new Blob([JSON.stringify(monLastSnapshot, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "aegis-monitoring-" + Date.now() + ".json";
+  a.click();
+}
+
+async function loadMonitoring() {
+  if (!isSuperAdmin) return;
+  try {
+    const data = await api("/monitoring");
+    monLastSnapshot = data;
+    const m = data.metrics || {};
+
+    document.getElementById("monStorageBadge").textContent = "Storage: " + (data.storage_type || "memory");
+    const rBadge = document.getElementById("monRedisBadge");
+    rBadge.className = data.redis_healthy ? "pill live" : "pill";
+    rBadge.textContent = "Revocation (" + (data.revocation_type || "memory") + "): " + (data.redis_healthy ? "Healthy" : "Degraded");
+    document.getElementById("monUptimeBadge").textContent = "Uptime: " + formatUptime(m.uptime_seconds || 0);
+
+    document.getElementById("mTotalReq").textContent = m.total_requests || 0;
+    document.getElementById("mP95").textContent = (m.p95_latency_ms || 0).toFixed(1) + " ms";
+    document.getElementById("mInFlight").textContent = m.in_flight || 0;
+    document.getElementById("mRate429").textContent = m.rate_limited_429 || 0;
+    document.getElementById("mGoroutines").textContent = m.goroutines || 0;
+    document.getElementById("mHeap").textContent = (m.heap_alloc_mb || 0).toFixed(2) + " MB";
+
+    const curTotal = m.total_requests || 0;
+    const delta = monLastTotal === null ? 0 : Math.max(0, curTotal - monLastTotal);
+    monLastTotal = curTotal;
+    monHistory.push(delta);
+    if (monHistory.length > 30) monHistory.shift();
+    renderSparkline(monHistory);
+    document.getElementById("monAvgNote").textContent =
+      "Avg latency: " + (m.avg_latency_ms || 0).toFixed(2) + " ms · GC cycles: " + (m.num_gc || 0) + " · Sys mem: " + (m.sys_mem_mb || 0).toFixed(1) + " MB";
+
+    const buckets = m.latency_buckets || [];
+    const maxB = Math.max(1, ...buckets.map(b => b.count));
+    document.getElementById("monLatencyBars").innerHTML = buckets.map(b => {
+      const pct = Math.round((b.count / maxB) * 100);
+      return '<div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:0.42rem;font-size:0.78rem">' +
+        '<code style="min-width:64px;color:var(--muted)">' + esc(b.label) + '</code>' +
+        '<div style="flex:1;height:9px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden">' +
+        '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#6366f1,#06b6d4);border-radius:999px"></div></div>' +
+        '<span style="min-width:36px;text-align:right">' + b.count + '</span></div>';
+    }).join("");
+
+    const routes = m.routes || [];
+    const totalR = Math.max(1, routes.reduce((acc, r) => acc + r.count, 0));
+    document.getElementById("monRoutesTable").innerHTML = routes.map(r => {
+      const pct = Math.round((r.count / totalR) * 100);
+      const pillCls = r.status === "2xx" ? "pill live" : "pill";
+      return '<tr><td><code>' + esc(r.method) + '</code></td><td><code>' + esc(r.path) + '</code></td>' +
+        '<td><span class="' + pillCls + '">' + esc(r.status) + '</span></td>' +
+        '<td><strong>' + r.count + '</strong></td>' +
+        '<td><div style="height:8px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden">' +
+        '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#6366f1,#10b981)"></div></div></td></tr>';
+    }).join("") || '<tr><td colspan="5" style="color:var(--muted)">No traffic recorded yet</td></tr>';
+
+    document.getElementById("monGRPCAvgBadge").textContent = "Avg gRPC latency: " + (m.grpc_avg_latency_ms || 0).toFixed(2) + " ms";
+    const rpcs = m.grpc_rpcs || [];
+    const totalG = Math.max(1, rpcs.reduce((acc, g) => acc + g.count, 0));
+    document.getElementById("monGRPCTable").innerHTML = rpcs.map(g => {
+      const pct = Math.round((g.count / totalG) * 100);
+      const ok = g.code === "0";
+      const label = ok ? "0 (OK)" : ("Code " + g.code);
+      return '<tr><td><code>' + esc(g.method) + '</code></td>' +
+        '<td><span class="' + (ok ? "pill live" : "pill") + '">' + esc(label) + '</span></td>' +
+        '<td><strong>' + g.count + '</strong></td>' +
+        '<td><div style="height:8px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden">' +
+        '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#06b6d4,#6366f1)"></div></div></td></tr>';
+    }).join("") || '<tr><td colspan="4" style="color:var(--muted)">No gRPC calls recorded yet</td></tr>';
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderSparkline(vals) {
+  const svg = document.getElementById("monSparkline");
+  if (!svg || !vals.length) return;
+  const w = 420, h = 110, pad = 12;
+  const maxV = Math.max(1, ...vals);
+  const step = vals.length > 1 ? (w - pad * 2) / (vals.length - 1) : 0;
+  const pts = vals.map((v, i) => {
+    const x = pad + i * step;
+    const y = h - pad - ((v / maxV) * (h - pad * 2));
+    return x.toFixed(1) + "," + y.toFixed(1);
+  }).join(" ");
+  const area = pad + "," + (h - pad) + " " + pts + " " + (pad + (vals.length - 1) * step).toFixed(1) + "," + (h - pad);
+  svg.innerHTML =
+    '<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6366f1" stop-opacity="0.45"/><stop offset="100%" stop-color="#06b6d4" stop-opacity="0.02"/></linearGradient></defs>' +
+    '<polygon points="' + area + '" fill="url(#sg)"/>' +
+    '<polyline points="' + pts + '" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
+}
+
+function formatUptime(sec) {
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return h > 0 ? (h + "h " + m + "m") : (m > 0 ? (m + "m " + rem + "s") : (rem + "s"));
+}
+
+function renderMcpConfig() {
+  const el = document.getElementById("docMcpJson");
+  if (!el) return;
+  el.textContent = JSON.stringify({
+    mcpServers: {
+      "aegis-auth": {
+        url: ISSUER + "/mcp",
+        headers: {
+          Authorization: "Bearer <YOUR_ADMIN_TOKEN>"
+        }
+      }
+    }
+  }, null, 2);
+}
+
+function renderDocSnippet() {
+  const el = document.getElementById("docSnippetCode");
+  if (!el) return;
+  const fw = document.getElementById("docFramework").value;
+  const cid = (document.getElementById("docClientID").value || "my-app").trim();
+  const snippets = {
+    nextjs: [
+      "// Next.js / Auth.js (NextAuth v5) custom OIDC provider",
+      "{",
+      '  id: "aegis-auth",',
+      '  name: "Sign in",',
+      '  type: "oidc",',
+      '  issuer: "' + ISSUER + '",',
+      '  clientId: process.env.AUTH_CLIENT_ID || "' + cid + '",',
+      "  clientSecret: process.env.AUTH_CLIENT_SECRET,",
+      '  authorization: { params: { scope: "openid email profile groups offline_access" } }',
+      "}"
+    ].join("\n"),
+    express: [
+      "// Express middleware calling /webhook/verify (RS256 + Upstash blacklist + RBAC)",
+      "function requireAuth(requiredPerm) {",
+      "  return async (req, res, next) => {",
+      '    const r = await fetch("' + ISSUER + '/webhook/verify", {',
+      '      method: "POST",',
+      '      headers: { "Content-Type": "application/json" },',
+      "      body: JSON.stringify({",
+      '        token: (req.headers.authorization || "").replace(/^Bearer\\s+/i, ""),',
+      "        required_permission: requiredPerm",
+      "      })",
+      "    });",
+      "    if (!r.ok) return res.status(r.status).json(await r.json());",
+      "    req.user = await r.json();",
+      "    next();",
+      "  };",
+      "}"
+    ].join("\n"),
+    go: [
+      "// Go HTTP middleware verifying Bearer JWT via /webhook/verify",
+      'req, _ := http.NewRequestWithContext(ctx, "GET", "' + ISSUER + '/webhook/verify?required_permission=orders:read", nil)',
+      'req.Header.Set("Authorization", r.Header.Get("Authorization"))',
+      "resp, err := http.DefaultClient.Do(req)",
+      "if err != nil || resp.StatusCode != 200 {",
+      '    http.Error(w, "unauthorized", http.StatusUnauthorized)',
+      "    return",
+      "}",
+      'userID := resp.Header.Get("X-Auth-User-ID")'
+    ].join("\n"),
+    fastapi: [
+      "# Python / FastAPI dependency verifying JWT via /webhook/verify",
+      "import httpx",
+      "from fastapi import Header, HTTPException",
+      "",
+      "async def require_auth(authorization: str = Header(...)):",
+      "    async with httpx.AsyncClient() as client:",
+      "        r = await client.get(",
+      '            "' + ISSUER + '/webhook/verify",',
+      '            headers={"Authorization": authorization},',
+      '            params={"required_permission": "items:read"},',
+      "        )",
+      "    if r.status_code != 200:",
+      '        raise HTTPException(status_code=r.status_code, detail="Unauthorized")',
+      "    return r.json()"
+    ].join("\n"),
+    nginx: [
+      "# Nginx auth_request delegation to Aegis Auth",
+      "location = /_auth_verify {",
+      "    internal;",
+      "    proxy_pass " + ISSUER + "/webhook/verify?required_permission=api:read;",
+      "    proxy_pass_request_body off;",
+      '    proxy_set_header Content-Length "";',
+      "    proxy_set_header Authorization $http_authorization;",
+      "}",
+      "location /api/ {",
+      "    auth_request /_auth_verify;",
+      "    auth_request_set $auth_user $upstream_http_x_auth_user_id;",
+      "    proxy_set_header X-Auth-User-ID $auth_user;",
+      "    proxy_pass http://backend_upstream;",
+      "}"
+    ].join("\n"),
+    grpc: [
+      "// Microservice gRPC token + RBAC verification (/api.Aegis/VerifyToken)",
+      "// Protocol: HTTP/2 + 5-byte gRPC length-prefixed JSON framing (mTLS)",
+      "POST /api.Aegis/VerifyToken",
+      "Content-Type: application/grpc+json",
+      "",
+      "{",
+      '  "token": "<USER_ACCESS_JWT>",',
+      '  "required_permissions": ["orders:write"],',
+      '  "required_audience": "' + cid + '"',
+      "}"
+    ].join("\n")
+  };
+  el.textContent = snippets[fw] || "";
+}
+
+async function loadDocMarkdown(fileKey) {
+  const out = document.getElementById("docMarkdownOut");
+  if (!out) return;
+  out.textContent = "Loading...";
+  try {
+    const res = await fetch("/console/docs?file=" + encodeURIComponent(fileKey));
+    const data = await res.json();
+    out.textContent = data.content || "";
+  } catch (e) {
+    out.textContent = "Failed to load docs: " + e.message;
+  }
 }
 
 function downloadMonitoringJSON() {

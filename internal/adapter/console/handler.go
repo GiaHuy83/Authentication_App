@@ -6,6 +6,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"os"
 	"strings"
 
 	adminadapter "dex-auth/internal/adapter/admin"
@@ -85,10 +86,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) routes() {
-	h.mux.HandleFunc("GET /docs", h.handleDocsPage)
 	h.mux.HandleFunc("GET /console", h.handleConsolePage)
 	h.mux.HandleFunc("GET /console/callback", h.handlePlaygroundCallback)
 	h.mux.HandleFunc("GET /console/providers", h.handleProviders)
+	h.mux.HandleFunc("GET /console/docs", h.handleDocs)
 
 	// Developer Profile, Organization Management & Per-Org Config endpoints.
 	h.mux.Handle("GET /console/api/me", h.requireAuth(http.HandlerFunc(h.handleMe)))
@@ -183,6 +184,26 @@ func (h *Handler) handleProviders(w http.ResponseWriter, _ *http.Request) {
 		providers = h.authSvc.ListConnectors()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"providers": providers})
+}
+
+func (h *Handler) handleDocs(w http.ResponseWriter, r *http.Request) {
+	fileKey := r.URL.Query().Get("file")
+	target := "AI_GUIDE.md"
+	title := "Implementation Guide (AI_GUIDE.md)"
+	if fileKey == "mcp" {
+		target = "MCP_GUIDE.md"
+		title = "MCP Server Guide (MCP_GUIDE.md)"
+	}
+	raw, err := os.ReadFile(target)
+	content := string(raw)
+	if err != nil {
+		content = "# " + title + "\n\nIssuer: " + h.issuerURL + "\nDiscovery: " + h.issuerURL + "/.well-known/openid-configuration\nMCP Endpoint: " + h.issuerURL + "/mcp\n"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"file":    target,
+		"title":   title,
+		"content": content,
+	})
 }
 
 func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -491,14 +512,6 @@ func (h *Handler) handleIsolatedCreatePassword(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusCreated, pw)
-}
-
-func (h *Handler) handleDocsPage(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = docsTmpl.Execute(w, map[string]string{
-		"IssuerName": h.issuerName,
-		"IssuerURL":  h.issuerURL,
-	})
 }
 
 func (h *Handler) handleConsolePage(w http.ResponseWriter, _ *http.Request) {

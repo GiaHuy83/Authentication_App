@@ -11,6 +11,8 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 COPY --from=builder /out/dex-auth /app/dex-auth
 COPY config.example.json /app/config.json
+COPY AI_GUIDE.md /app/AI_GUIDE.md
+COPY MCP_GUIDE.md /app/MCP_GUIDE.md
 
 EXPOSE 10000
 ENTRYPOINT ["/app/dex-auth", "-config", "/app/config.json"]
