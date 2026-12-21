@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Local 2-replica cluster behind Nginx Load Balancer
+  - job_name: "aegis-auth-local"
+    static_configs:
+      - targets: ["auth-1:5556", "auth-2:5556"]
+
+  # Uncomment & replace with your Render URL to scrape your live Render deployment:
+  # - job_name: "aegis-auth-render"
+  #   scheme: https
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["your-app-name.onrender.com"]

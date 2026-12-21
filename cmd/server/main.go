@@ -233,8 +233,10 @@ func main() {
 		orgSvc = service.NewOrgService(orgStore)
 	}
 
-	// 4. Public OIDC/OAuth2 HTTP Server + Developer Console (/console)
-	// Wrapped with Request-ID, structured access log & panic recovery.
+	// 4. Public OIDC/OAuth2 HTTP Server + Developer Console (/console) + Prometheus (/metrics)
+	// Wrapped with Resilience (rate-limiting, load-shedding, max-body, Prometheus latency)
+	// and Observability (Request-ID, structured access log, panic recovery).
+	metrics := observability.NewMetrics()
 	oidcHandler := httpadapter.NewServer(authSvc, cfg.FrontendName)
 	consoleHandler := console.NewHandler(authSvc, adminSvc, orgSvc, cfg.FrontendName, cfg.Issuer, cfg.AdminToken)
 
@@ -242,6 +244,7 @@ func main() {
 	rootMux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console", http.StatusFound)
 	})
+	rootMux.Handle("GET /metrics", metrics.Handler())
 	rootMux.Handle("/console", consoleHandler)
 	rootMux.Handle("/console/", consoleHandler)
 	rootMux.Handle("/", oidcHandler)
@@ -254,11 +257,20 @@ func main() {
 	}, mcp.NewInProcessClient(rootMux))
 	rootMux.Handle("/mcp", mcpHandler)
 
-	publicHandler := observability.HTTPMiddleware(logger, "oidc-http", rootMux)
+	resilientHandler := observability.ResilienceMiddleware(observability.ResilienceConfig{
+		MaxInFlight:  200,
+		MaxBodyBytes: 1 << 20,
+		RateLimitRPS: 120,
+		RateWindow:   time.Minute,
+		Metrics:      metrics,
+	}, rootMux)
+	publicHandler := observability.HTTPMiddleware(logger, "oidc-http", resilientHandler)
 	publicSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           publicHandler,
 		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		logger.Info("public OIDC server started",

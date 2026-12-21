@@ -1,0 +1,55 @@
+{
+  "title": "Aegis Auth — Production Monitoring",
+  "uid": "aegis-auth-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP Requests / sec (by Path & Status)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum by (path, status) (rate(aegis_http_requests_total[1m]))", "legendFormat": "{{path}} ({{status}})" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "P95 HTTP Latency (seconds)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(aegis_http_request_duration_seconds_bucket[5m])))", "legendFormat": "p95 latency" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "In-Flight Requests",
+      "gridPos": { "x": 0, "y": 8, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(aegis_http_in_flight_requests)" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Rate Limited (429)",
+      "gridPos": { "x": 6, "y": 8, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(aegis_rate_limited_total)" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Active Goroutines",
+      "gridPos": { "x": 12, "y": 8, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(aegis_go_goroutines)" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Heap Memory (MB)",
+      "gridPos": { "x": 18, "y": 8, "w": 6, "h": 4 },
+      "targets": [{ "expr": "sum(aegis_go_mem_alloc_bytes) / 1024 / 1024" }]
+    }
+  ]
+}

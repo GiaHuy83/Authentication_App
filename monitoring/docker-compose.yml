@@ -1,0 +1,54 @@
+services:
+  # 2 stateless Aegis Auth replicas sharing Supabase PostgreSQL + Upstash Redis
+  auth-1:
+    build: ..
+    environment:
+      - PORT=5556
+      - ADMIN_LISTEN_ADDR=
+      - DATABASE_URL=${DATABASE_URL:-}
+      - UPSTASH_REDIS_REST_URL=${UPSTASH_REDIS_REST_URL:-}
+      - UPSTASH_REDIS_REST_TOKEN=${UPSTASH_REDIS_REST_TOKEN:-}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-dev-admin-token}
+
+  auth-2:
+    build: ..
+    environment:
+      - PORT=5556
+      - ADMIN_LISTEN_ADDR=
+      - DATABASE_URL=${DATABASE_URL:-}
+      - UPSTASH_REDIS_REST_URL=${UPSTASH_REDIS_REST_URL:-}
+      - UPSTASH_REDIS_REST_TOKEN=${UPSTASH_REDIS_REST_TOKEN:-}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-dev-admin-token}
+
+  # Nginx Load Balancer (least_conn + automatic failover) -> http://localhost:8080
+  nginx-lb:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - auth-1
+      - auth-2
+
+  # Prometheus scraper -> http://localhost:9090
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - auth-1
+      - auth-2
+
+  # Grafana UI -> http://localhost:3000 (admin / admin)
+  grafana:
+    image: grafana/grafana-oss:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    depends_on:
+      - prometheus
