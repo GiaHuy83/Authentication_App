@@ -72,8 +72,51 @@ message RevokeRefreshResp { bool not_found = 1; }
 message VersionReq {}
 message VersionResp { string server = 1; int32 api = 2; }
 
-// Dex Management API v2 (gRPC contract matching DexIdP).
-service Dex {
+message VerifyTokenReq {
+  string token = 1;
+  repeated string required_permissions = 2;
+}
+
+message VerifyTokenResp {
+  bool valid = 1;
+  string reason = 2;
+  string sub = 3;
+  string user_id = 4;
+  string email = 5;
+  string name = 6;
+  string client_id = 7;
+  string scope = 8;
+  repeated string groups = 9;
+  repeated string permissions = 10;
+  int64 exp = 11;
+  int64 iat = 12;
+  string jti = 13;
+}
+
+message IntrospectTokenReq {
+  string client_id = 1;
+  string client_secret = 2;
+  string token = 3;
+}
+
+message IntrospectTokenResp {
+  bool active = 1;
+  string scope = 2;
+  string client_id = 3;
+  string username = 4;
+  string email = 5;
+  string token_type = 6;
+  int64 exp = 7;
+  int64 iat = 8;
+  string sub = 9;
+  string iss = 10;
+  string jti = 11;
+  repeated string groups = 12;
+  repeated string permissions = 13;
+}
+
+// Aegis Auth gRPC Management & Runtime Verification API v2.
+service Aegis {
   rpc CreateClient(CreateClientReq) returns (CreateClientResp) {}
   rpc UpdateClient(UpdateClientReq) returns (UpdateClientResp) {}
   rpc DeleteClient(DeleteClientReq) returns (DeleteClientResp) {}
@@ -86,6 +129,10 @@ service Dex {
 
   rpc ListRefresh(ListRefreshReq) returns (ListRefreshResp) {}
   rpc RevokeRefresh(RevokeRefreshReq) returns (RevokeRefreshResp) {}
+
+  // Runtime Auth & Token Verification for external microservices
+  rpc VerifyToken(VerifyTokenReq) returns (VerifyTokenResp) {}
+  rpc IntrospectToken(IntrospectTokenReq) returns (IntrospectTokenResp) {}
 
   rpc GetVersion(VersionReq) returns (VersionResp) {}
 }

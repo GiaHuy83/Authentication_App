@@ -385,6 +385,92 @@ func (a *AdminService) DeleteConnector(ctx context.Context, id string) error {
 	return nil
 }
 
+// --- Runtime Auth / Token Verification (for gRPC microservices) ---
+
+// VerifyTokenResult is returned by gRPC VerifyToken for external microservices.
+type VerifyTokenResult struct {
+	Valid       bool     `json:"valid"`
+	Reason      string   `json:"reason,omitempty"`
+	Sub         string   `json:"sub,omitempty"`
+	UserID      string   `json:"user_id,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	ClientID    string   `json:"client_id,omitempty"`
+	Scope       string   `json:"scope,omitempty"`
+	Groups      []string `json:"groups,omitempty"`
+	Permissions []string `json:"permissions,omitempty"`
+	Exp         int64    `json:"exp,omitempty"`
+	Iat         int64    `json:"iat,omitempty"`
+	Jti         string   `json:"jti,omitempty"`
+}
+
+// VerifyToken validates an RS256 JWT (signature, exp, Redis blacklist, global logout)
+// and optionally checks required RBAC permissions for a calling microservice.
+func (a *AdminService) VerifyToken(ctx context.Context, rawToken string, requiredPermissions []string) VerifyTokenResult {
+	if rawToken == "" {
+		return VerifyTokenResult{Valid: false, Reason: "missing token"}
+	}
+	claims, err := a.authSvc.VerifyActiveJWT(ctx, rawToken)
+	if err != nil {
+		return VerifyTokenResult{Valid: false, Reason: err.Error()}
+	}
+
+	res := VerifyTokenResult{Valid: true}
+	res.Sub, _ = claims["sub"].(string)
+	res.UserID, _ = claims["uid"].(string)
+	res.Email, _ = claims["email"].(string)
+	res.Name, _ = claims["name"].(string)
+	res.ClientID, _ = claims["client_id"].(string)
+	res.Scope, _ = claims["scope"].(string)
+	res.Jti, _ = claims["jti"].(string)
+	if v, ok := claims["exp"].(float64); ok {
+		res.Exp = int64(v)
+	}
+	if v, ok := claims["iat"].(float64); ok {
+		res.Iat = int64(v)
+	}
+	if rawGroups, ok := claims["groups"].([]any); ok {
+		for _, g := range rawGroups {
+			if s, ok := g.(string); ok {
+				res.Groups = append(res.Groups, s)
+			}
+		}
+	}
+	if rawPerms, ok := claims["permissions"].([]any); ok {
+		for _, p := range rawPerms {
+			if s, ok := p.(string); ok {
+				res.Permissions = append(res.Permissions, s)
+			}
+		}
+	}
+
+	if len(requiredPermissions) > 0 {
+		permSet := make(map[string]struct{}, len(res.Permissions))
+		hasWildcard := false
+		for _, p := range res.Permissions {
+			if p == "*" {
+				hasWildcard = true
+			}
+			permSet[p] = struct{}{}
+		}
+		if !hasWildcard {
+			for _, req := range requiredPermissions {
+				if _, ok := permSet[req]; !ok {
+					res.Valid = false
+					res.Reason = "missing required permission: " + req
+					return res
+				}
+			}
+		}
+	}
+	return res
+}
+
+// IntrospectToken delegates RFC 7662 introspection to AuthService.
+func (a *AdminService) IntrospectToken(ctx context.Context, clientID, clientSecret, rawToken string) (domain.TokenIntrospectionResponse, error) {
+	return a.authSvc.IntrospectToken(ctx, clientID, clientSecret, rawToken)
+}
+
 // --- System ---
 
 func (a *AdminService) GetVersion() VersionInfo {

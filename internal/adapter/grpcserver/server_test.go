@@ -76,7 +76,7 @@ func generateTestPKI(t *testing.T) (caPool *x509.CertPool, serverCert, clientCer
 		}
 	}
 
-	return caPool, signLeaf(2, "dex-grpc-server", true), signLeaf(3, "dex-grpc-client", false)
+	return caPool, signLeaf(2, "aegis-grpc-server", true), signLeaf(3, "aegis-grpc-client", false)
 }
 
 func TestGRPCServerWithMTLS(t *testing.T) {
@@ -150,5 +150,30 @@ func TestGRPCServerWithMTLS(t *testing.T) {
 	}
 	if createResp.Client.ID != "svc-orders" || createResp.Client.Secret == "" {
 		t.Fatalf("unexpected created client: %+v", createResp.Client)
+	}
+
+	// 4. VerifyToken RPC rejects an invalid JWT cleanly.
+	var verifyResp service.VerifyTokenResult
+	if err := mtlsClient.Invoke(ctx, "VerifyToken", map[string]any{
+		"token":                "not.a.valid.jwt",
+		"required_permissions": []string{"orders:read"},
+	}, &verifyResp); err != nil {
+		t.Fatalf("mTLS VerifyToken RPC call failed: %v", err)
+	}
+	if verifyResp.Valid {
+		t.Fatalf("expected invalid token to return valid=false, got %+v", verifyResp)
+	}
+
+	// 5. IntrospectToken RPC returns active=false for an unknown token.
+	var introResp domain.TokenIntrospectionResponse
+	if err := mtlsClient.Invoke(ctx, "IntrospectToken", map[string]any{
+		"client_id":     createResp.Client.ID,
+		"client_secret": createResp.Client.Secret,
+		"token":         "unknown-token",
+	}, &introResp); err != nil {
+		t.Fatalf("mTLS IntrospectToken RPC call failed: %v", err)
+	}
+	if introResp.Active {
+		t.Fatalf("expected unknown token to be inactive, got %+v", introResp)
 	}
 }

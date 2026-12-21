@@ -36,8 +36,8 @@ const (
 	grpcCodeInternal         = "13"
 )
 
-// Server implements the /api.Dex/* gRPC Management API over HTTP/2 with standard
-// 5-byte gRPC length-prefixed framing (application/grpc+json) and mTLS support.
+// Server implements the /api.Aegis/* gRPC Management & Runtime Auth API over HTTP/2
+// with standard 5-byte gRPC length-prefixed framing (application/grpc+json) and mTLS support.
 type Server struct {
 	svc *service.AdminService
 	mux *http.ServeMux
@@ -88,24 +88,30 @@ func BuildTLSConfig(cfg Config) (*tls.Config, error) {
 }
 
 func (s *Server) routes() {
-	s.mux.HandleFunc("POST /api.Dex/CreateClient", s.rpcCreateClient)
-	s.mux.HandleFunc("POST /api.Dex/UpdateClient", s.rpcUpdateClient)
-	s.mux.HandleFunc("POST /api.Dex/DeleteClient", s.rpcDeleteClient)
-	s.mux.HandleFunc("POST /api.Dex/GetClient", s.rpcGetClient)
-	s.mux.HandleFunc("POST /api.Dex/ListClients", s.rpcListClients)
+	// Management RPCs
+	s.mux.HandleFunc("POST /api.Aegis/CreateClient", s.rpcCreateClient)
+	s.mux.HandleFunc("POST /api.Aegis/UpdateClient", s.rpcUpdateClient)
+	s.mux.HandleFunc("POST /api.Aegis/DeleteClient", s.rpcDeleteClient)
+	s.mux.HandleFunc("POST /api.Aegis/GetClient", s.rpcGetClient)
+	s.mux.HandleFunc("POST /api.Aegis/ListClients", s.rpcListClients)
 
-	s.mux.HandleFunc("POST /api.Dex/CreatePassword", s.rpcCreatePassword)
-	s.mux.HandleFunc("POST /api.Dex/UpdatePassword", s.rpcUpdatePassword)
-	s.mux.HandleFunc("POST /api.Dex/DeletePassword", s.rpcDeletePassword)
-	s.mux.HandleFunc("POST /api.Dex/ListPasswords", s.rpcListPasswords)
-	s.mux.HandleFunc("POST /api.Dex/VerifyPassword", s.rpcVerifyPassword)
+	s.mux.HandleFunc("POST /api.Aegis/CreatePassword", s.rpcCreatePassword)
+	s.mux.HandleFunc("POST /api.Aegis/UpdatePassword", s.rpcUpdatePassword)
+	s.mux.HandleFunc("POST /api.Aegis/DeletePassword", s.rpcDeletePassword)
+	s.mux.HandleFunc("POST /api.Aegis/ListPasswords", s.rpcListPasswords)
+	s.mux.HandleFunc("POST /api.Aegis/VerifyPassword", s.rpcVerifyPassword)
 
-	s.mux.HandleFunc("POST /api.Dex/ListRefresh", s.rpcListRefresh)
-	s.mux.HandleFunc("POST /api.Dex/RevokeRefresh", s.rpcRevokeRefresh)
-	s.mux.HandleFunc("POST /api.Dex/RevokeAllUserSessions", s.rpcRevokeAll)
+	s.mux.HandleFunc("POST /api.Aegis/ListRefresh", s.rpcListRefresh)
+	s.mux.HandleFunc("POST /api.Aegis/RevokeRefresh", s.rpcRevokeRefresh)
+	s.mux.HandleFunc("POST /api.Aegis/RevokeAllUserSessions", s.rpcRevokeAll)
 
-	s.mux.HandleFunc("POST /api.Dex/GetVersion", s.rpcGetVersion)
-	s.mux.HandleFunc("POST /api.Dex/GetDiscovery", s.rpcGetDiscovery)
+	// Runtime Auth / Token Verification RPCs for external microservices
+	s.mux.HandleFunc("POST /api.Aegis/VerifyToken", s.rpcVerifyToken)
+	s.mux.HandleFunc("POST /api.Aegis/IntrospectToken", s.rpcIntrospectToken)
+
+	// System RPCs
+	s.mux.HandleFunc("POST /api.Aegis/GetVersion", s.rpcGetVersion)
+	s.mux.HandleFunc("POST /api.Aegis/GetDiscovery", s.rpcGetDiscovery)
 }
 
 func (s *Server) rpcCreateClient(w http.ResponseWriter, r *http.Request) {
@@ -301,6 +307,37 @@ func (s *Server) rpcRevokeAll(w http.ResponseWriter, r *http.Request) {
 	writeGRPCFrame(w, map[string]any{"revoked_refresh_tokens": count})
 }
 
+func (s *Server) rpcVerifyToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Token               string   `json:"token"`
+		RequiredPermissions []string `json:"required_permissions,omitempty"`
+	}
+	if err := readGRPCFrame(r.Body, &req); err != nil {
+		writeGRPCError(w, grpcCodeInvalidArgument, err.Error())
+		return
+	}
+	res := s.svc.VerifyToken(r.Context(), req.Token, req.RequiredPermissions)
+	writeGRPCFrame(w, res)
+}
+
+func (s *Server) rpcIntrospectToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+		Token        string `json:"token"`
+	}
+	if err := readGRPCFrame(r.Body, &req); err != nil {
+		writeGRPCError(w, grpcCodeInvalidArgument, err.Error())
+		return
+	}
+	resp, err := s.svc.IntrospectToken(r.Context(), req.ClientID, req.ClientSecret, req.Token)
+	if err != nil {
+		writeGRPCError(w, mapDomainErrCode(err), err.Error())
+		return
+	}
+	writeGRPCFrame(w, resp)
+}
+
 func (s *Server) rpcGetVersion(w http.ResponseWriter, _ *http.Request) {
 	writeGRPCFrame(w, s.svc.GetVersion())
 }
@@ -380,7 +417,7 @@ func mapDomainErrCode(err error) string {
 	}
 }
 
-// Client is a lightweight Go gRPC-framed client (supporting mTLS) for calling /api.Dex/* RPCs.
+// Client is a lightweight Go gRPC-framed client (supporting mTLS) for calling /api.Aegis/* RPCs.
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
@@ -397,7 +434,7 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 	}
 }
 
-// Invoke sends a framed gRPC request to /api.Dex/<method> and decodes the response frame.
+// Invoke sends a framed gRPC request to /api.Aegis/<method> and decodes the response frame.
 func (c *Client) Invoke(ctx context.Context, method string, reqBody, respDst any) error {
 	if reqBody == nil {
 		reqBody = struct{}{}
@@ -406,7 +443,7 @@ func (c *Client) Invoke(ctx context.Context, method string, reqBody, respDst any
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api.Dex/"+method, bytes.NewReader(frame))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api.Aegis/"+method, bytes.NewReader(frame))
 	if err != nil {
 		return err
 	}
