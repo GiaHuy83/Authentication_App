@@ -175,6 +175,21 @@ func (s *Store) Migrate(ctx context.Context) error {
 		for _, u := range upgrades {
 			_, _ = s.db.ExecContext(ctx, u)
 		}
+		auditTables := []string{
+			"developers", "organizations", "org_members", "org_configs",
+			"clients", "passwords", "connectors", "webhooks",
+			"auth_requests", "auth_codes", "refresh_tokens", "offline_sessions",
+			"device_requests", "device_tokens", "signing_keys",
+		}
+		for _, tbl := range auditTables {
+			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS create_datetime TIMESTAMPTZ NOT NULL DEFAULT NOW()`)
+			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS create_by TEXT NOT NULL DEFAULT 'system'`)
+			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS update_datetime TIMESTAMPTZ NOT NULL DEFAULT NOW()`)
+			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS update_by TEXT NOT NULL DEFAULT 'system'`)
+			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS deleted_flag BOOLEAN NOT NULL DEFAULT FALSE`)
+			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS delete_datetime TIMESTAMPTZ`)
+			_, _ = s.db.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN IF NOT EXISTS delete_by TEXT`)
+		}
 	}
 	return nil
 }
@@ -197,7 +212,7 @@ func (s *Store) GetClient(ctx context.Context, id string) (domain.Client, error)
 	var c domain.Client
 	var ru, tp, agt, as, perms string
 	err := s.db.QueryRowContext(ctx, s.rebind(
-		`SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
+		`SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ? AND deleted_flag = FALSE`,
 	), id).Scan(&c.ID, &c.OrgID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL, &agt, &as, &perms)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Client{}, domain.ErrNotFound
@@ -218,7 +233,7 @@ func (s *Store) UpdateClient(ctx context.Context, id string, updater func(c doma
 		var old domain.Client
 		var ru, tp, agt, as, perms string
 		err := tx.QueryRowContext(ctx, s.rebind(
-			`SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
+			`SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ? AND deleted_flag = FALSE`,
 		), id).Scan(&old.ID, &old.OrgID, &old.Secret, &ru, &tp, &old.Public, &old.Name, &old.LogoURL, &agt, &as, &perms)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
@@ -242,14 +257,14 @@ func (s *Store) UpdateClient(ctx context.Context, id string, updater func(c doma
 		newAS, _ := json.Marshal(updated.AllowedScopes)
 		newPerms, _ := json.Marshal(updated.Permissions)
 		_, err = tx.ExecContext(ctx, s.rebind(
-			`UPDATE clients SET org_id=?, secret=?, redirect_uris=?, trusted_peers=?, public=?, name=?, logo_url=?, allowed_grant_types=?, allowed_scopes=?, permissions=? WHERE id=?`,
+			`UPDATE clients SET org_id=?, secret=?, redirect_uris=?, trusted_peers=?, public=?, name=?, logo_url=?, allowed_grant_types=?, allowed_scopes=?, permissions=?, update_datetime=CURRENT_TIMESTAMP, update_by='system' WHERE id=? AND deleted_flag = FALSE`,
 		), updated.OrgID, updated.Secret, string(newRU), string(newTP), updated.Public, updated.Name, updated.LogoURL, string(newAGT), string(newAS), string(newPerms), id)
 		return err
 	})
 }
 
 func (s *Store) ListClients(ctx context.Context) ([]domain.Client, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE deleted_flag = FALSE`)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +288,9 @@ func (s *Store) ListClients(ctx context.Context) ([]domain.Client, error) {
 }
 
 func (s *Store) DeleteClient(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM clients WHERE id = ?`), id)
+	res, err := s.db.ExecContext(ctx, s.rebind(
+		`UPDATE clients SET deleted_flag = TRUE, delete_datetime = CURRENT_TIMESTAMP, delete_by = 'system', update_datetime = CURRENT_TIMESTAMP, update_by = 'system' WHERE id = ? AND deleted_flag = FALSE`,
+	), id)
 	return checkAffected(res, err)
 }
 
@@ -739,7 +756,7 @@ func (s *Store) UpdatePassword(ctx context.Context, email string, updater func(p
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		var old domain.Password
 		err := tx.QueryRowContext(ctx, s.rebind(
-			`SELECT email, org_id, hash, username, user_id FROM passwords WHERE email = ?`,
+			`SELECT email, org_id, hash, username, user_id FROM passwords WHERE email = ? AND deleted_flag = FALSE`,
 		), key).Scan(&old.Email, &old.OrgID, &old.Hash, &old.Username, &old.UserID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
@@ -752,7 +769,7 @@ func (s *Store) UpdatePassword(ctx context.Context, email string, updater func(p
 			return err
 		}
 		_, err = tx.ExecContext(ctx, s.rebind(
-			`UPDATE passwords SET org_id=?, hash=?, username=?, user_id=? WHERE email=?`,
+			`UPDATE passwords SET org_id=?, hash=?, username=?, user_id=?, update_datetime=CURRENT_TIMESTAMP, update_by='system' WHERE email=? AND deleted_flag = FALSE`,
 		), updated.OrgID, updated.Hash, updated.Username, updated.UserID, key)
 		return err
 	})
@@ -762,7 +779,7 @@ func (s *Store) GetPassword(ctx context.Context, email string) (domain.Password,
 	key := strings.ToLower(strings.TrimSpace(email))
 	var p domain.Password
 	err := s.db.QueryRowContext(ctx, s.rebind(
-		`SELECT email, org_id, hash, username, user_id FROM passwords WHERE email = ?`,
+		`SELECT email, org_id, hash, username, user_id FROM passwords WHERE email = ? AND deleted_flag = FALSE`,
 	), key).Scan(&p.Email, &p.OrgID, &p.Hash, &p.Username, &p.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Password{}, domain.ErrNotFound
@@ -771,7 +788,7 @@ func (s *Store) GetPassword(ctx context.Context, email string) (domain.Password,
 }
 
 func (s *Store) ListPasswords(ctx context.Context) ([]domain.Password, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT email, org_id, hash, username, user_id FROM passwords`)
+	rows, err := s.db.QueryContext(ctx, `SELECT email, org_id, hash, username, user_id FROM passwords WHERE deleted_flag = FALSE`)
 	if err != nil {
 		return nil, err
 	}
@@ -789,7 +806,9 @@ func (s *Store) ListPasswords(ctx context.Context) ([]domain.Password, error) {
 
 func (s *Store) DeletePassword(ctx context.Context, email string) error {
 	key := strings.ToLower(strings.TrimSpace(email))
-	res, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM passwords WHERE email = ?`), key)
+	res, err := s.db.ExecContext(ctx, s.rebind(
+		`UPDATE passwords SET deleted_flag = TRUE, delete_datetime = CURRENT_TIMESTAMP, delete_by = 'system', update_datetime = CURRENT_TIMESTAMP, update_by = 'system' WHERE email = ? AND deleted_flag = FALSE`,
+	), key)
 	return checkAffected(res, err)
 }
 
@@ -806,7 +825,7 @@ func (s *Store) GetConnector(ctx context.Context, id string) (domain.ConnectorRe
 	var c domain.ConnectorRecord
 	var cfg string
 	err := s.db.QueryRowContext(ctx, s.rebind(
-		`SELECT id, org_id, type, name, config FROM connectors WHERE id = ?`,
+		`SELECT id, org_id, type, name, config FROM connectors WHERE id = ? AND deleted_flag = FALSE`,
 	), id).Scan(&c.ID, &c.OrgID, &c.Type, &c.Name, &cfg)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ConnectorRecord{}, domain.ErrNotFound
@@ -816,7 +835,7 @@ func (s *Store) GetConnector(ctx context.Context, id string) (domain.ConnectorRe
 }
 
 func (s *Store) ListConnectors(ctx context.Context) ([]domain.ConnectorRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, org_id, type, name, config FROM connectors`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, org_id, type, name, config FROM connectors WHERE deleted_flag = FALSE`)
 	if err != nil {
 		return nil, err
 	}
@@ -835,7 +854,9 @@ func (s *Store) ListConnectors(ctx context.Context) ([]domain.ConnectorRecord, e
 }
 
 func (s *Store) DeleteConnector(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM connectors WHERE id = ?`), id)
+	res, err := s.db.ExecContext(ctx, s.rebind(
+		`UPDATE connectors SET deleted_flag = TRUE, delete_datetime = CURRENT_TIMESTAMP, delete_by = 'system', update_datetime = CURRENT_TIMESTAMP, update_by = 'system' WHERE id = ? AND deleted_flag = FALSE`,
+	), id)
 	return checkAffected(res, err)
 }
 

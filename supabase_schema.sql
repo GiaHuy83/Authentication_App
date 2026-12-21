@@ -123,6 +123,36 @@ ALTER TABLE clients    ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE passwords  ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE connectors ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
 
+-- Standard Audit & Soft-Delete columns on all 15 tables
+DO $$
+DECLARE
+    tbl TEXT;
+    tables TEXT[] := ARRAY[
+        'developers', 'organizations', 'org_members', 'org_configs',
+        'clients', 'passwords', 'connectors', 'webhooks',
+        'auth_requests', 'auth_codes', 'refresh_tokens', 'offline_sessions',
+        'device_requests', 'device_tokens', 'signing_keys'
+    ];
+BEGIN
+    FOREACH tbl IN ARRAY tables LOOP
+        EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS create_datetime TIMESTAMPTZ NOT NULL DEFAULT NOW()', tbl);
+        EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS create_by       TEXT        NOT NULL DEFAULT ''system''', tbl);
+        EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS update_datetime TIMESTAMPTZ NOT NULL DEFAULT NOW()', tbl);
+        EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS update_by       TEXT        NOT NULL DEFAULT ''system''', tbl);
+        EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS deleted_flag    BOOLEAN     NOT NULL DEFAULT FALSE', tbl);
+        EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS delete_datetime TIMESTAMPTZ', tbl);
+        EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS delete_by       TEXT', tbl);
+    END LOOP;
+END $$;
+
+-- Partial indexes for fast active-record lookups (deleted_flag = FALSE)
+CREATE INDEX IF NOT EXISTS idx_clients_active       ON public.clients(org_id)     WHERE deleted_flag = FALSE;
+CREATE INDEX IF NOT EXISTS idx_passwords_active     ON public.passwords(org_id)   WHERE deleted_flag = FALSE;
+CREATE INDEX IF NOT EXISTS idx_connectors_active    ON public.connectors(org_id)  WHERE deleted_flag = FALSE;
+CREATE INDEX IF NOT EXISTS idx_webhooks_active      ON public.webhooks(org_id)    WHERE deleted_flag = FALSE;
+CREATE INDEX IF NOT EXISTS idx_developers_active    ON public.developers(email)   WHERE deleted_flag = FALSE;
+CREATE INDEX IF NOT EXISTS idx_organizations_active ON public.organizations(slug) WHERE deleted_flag = FALSE;
+
 -- Indexes for fast tenant-isolated lookups
 CREATE INDEX IF NOT EXISTS idx_clients_org       ON clients(org_id);
 CREATE INDEX IF NOT EXISTS idx_passwords_org     ON passwords(org_id);
