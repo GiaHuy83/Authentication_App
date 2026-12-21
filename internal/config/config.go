@@ -10,6 +10,7 @@ import (
 	"dex-auth/internal/adapter/connector/oidc"
 	"dex-auth/internal/adapter/grpcserver"
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
+	"dex-auth/internal/adapter/revocation/upstash"
 	"dex-auth/internal/adapter/webhook"
 	"dex-auth/internal/observability"
 )
@@ -38,8 +39,9 @@ type Config struct {
 }
 
 type RevocationConfig struct {
-	Type  string                 `json:"type"` // memory | redis
-	Redis redisrevocation.Config `json:"redis,omitempty"`
+	Type    string                 `json:"type"` // memory | redis | upstash
+	Redis   redisrevocation.Config `json:"redis,omitempty"`
+	Upstash upstash.Config         `json:"upstash,omitempty"`
 }
 
 type StorageConfig struct {
@@ -178,7 +180,16 @@ func applyCloudEnvOverrides(cfg *Config) {
 		cfg.Storage.Driver = "postgres"
 		cfg.Storage.DSN = dbURL
 	}
-	if v := os.Getenv("REDIS_ADDR"); v != "" {
+	if v := os.Getenv("UPSTASH_REDIS_REST_URL"); v != "" {
+		cfg.Revocation.Type = "upstash"
+		cfg.Revocation.Upstash.RestURL = v
+		if tok := os.Getenv("UPSTASH_REDIS_REST_TOKEN"); tok != "" {
+			cfg.Revocation.Upstash.RestToken = tok
+		}
+		if cfg.Revocation.Upstash.KeyPrefix == "" {
+			cfg.Revocation.Upstash.KeyPrefix = "aegis:"
+		}
+	} else if v := os.Getenv("REDIS_ADDR"); v != "" {
 		cfg.Revocation.Type = "redis"
 		cfg.Revocation.Redis.Addr = v
 		if pw := os.Getenv("REDIS_PASSWORD"); pw != "" {

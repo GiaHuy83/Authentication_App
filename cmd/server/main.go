@@ -26,6 +26,7 @@ import (
 	"dex-auth/internal/adapter/mcp"
 	memrevocation "dex-auth/internal/adapter/revocation/memory"
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
+	"dex-auth/internal/adapter/revocation/upstash"
 	"dex-auth/internal/adapter/storage/memory"
 	"dex-auth/internal/adapter/storage/sqlstore"
 	"dex-auth/internal/adapter/webhook"
@@ -372,6 +373,15 @@ func initRevocation(ctx context.Context, logger *slog.Logger, rc config.Revocati
 			slog.String("key_prefix", rc.Redis.KeyPrefix),
 		)
 		return st, func() { _ = st.Close() }, nil
+	case "upstash":
+		st, err := upstash.New(ctx, rc.Upstash, nil)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		logger.Info("connected to Upstash Redis REST revocation store",
+			slog.String("key_prefix", rc.Upstash.KeyPrefix),
+		)
+		return st, func() {}, nil
 	default:
 		return nil, func() {}, errors.New("unsupported revocation store type: " + rc.Type)
 	}
