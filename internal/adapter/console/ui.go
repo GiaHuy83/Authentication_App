@@ -76,6 +76,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <div class="tabs">
       <button class="tab active" data-tab="overview" onclick="switchTab('overview')">Overview &amp; Endpoints</button>
       <button class="tab" data-tab="clients" onclick="switchTab('clients')">OAuth2 Clients</button>
+      <button class="tab" data-tab="connectors" onclick="switchTab('connectors')">Connectors (IdPs)</button>
       <button class="tab" data-tab="users" onclick="switchTab('users')">Users &amp; Sessions</button>
       <button class="tab" data-tab="playground" onclick="switchTab('playground')">OIDC Playground</button>
     </div>
@@ -118,6 +119,57 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
             <table>
               <thead><tr><th>ID / Name</th><th>Type</th><th>Redirect URIs</th><th></th></tr></thead>
               <tbody id="clientsTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2B: Connectors (Google / GitHub / Facebook / OIDC) -->
+    <section id="tab-connectors" class="panel">
+      <div class="grid">
+        <div class="card">
+          <h2>Add Upstream Identity Provider</h2>
+          <p style="color:var(--muted);font-size:.82rem;margin-top:0">Hot-reloads immediately &amp; persists in PostgreSQL (when <code>DATABASE_URL</code> is set). Copy Callback URL into your provider console:</p>
+          <div class="ep" style="margin-bottom:.75rem"><span>Callback URL</span><code id="connCallbackHint"></code><button class="btn secondary sm" onclick="copyText(ISSUER + '/callback')">Copy</button></div>
+          <label>Provider Type</label>
+          <select id="connType" onchange="onConnTypeChange()">
+            <option value="google">Google (OIDC Auto-Discovery)</option>
+            <option value="github">GitHub (OAuth2 + Private Email / Orgs)</option>
+            <option value="facebook">Facebook (Graph API v19.0)</option>
+            <option value="oidc">Generic OIDC (Keycloak / Auth0 / Entra ID / Okta)</option>
+          </select>
+          <label>Connector ID</label>
+          <input id="connID" placeholder="google">
+          <label>Display Name</label>
+          <input id="connName" placeholder="Google">
+          <div id="connIssuerWrap" style="display:none">
+            <label>OIDC Issuer URL</label>
+            <input id="connIssuer" placeholder="https://keycloak.example.com/realms/master">
+          </div>
+          <label>Client ID</label>
+          <input id="connClientID" placeholder="paste provider client_id">
+          <label>Client Secret</label>
+          <input id="connClientSecret" type="password" placeholder="paste provider client_secret">
+          <div id="connOrgsWrap" style="display:none">
+            <label class="row" style="margin-top:.75rem;cursor:pointer">
+              <input id="connLoadOrgs" type="checkbox" style="width:auto"> Load GitHub Organizations into <code>groups</code> claim
+            </label>
+          </div>
+          <div style="margin-top:1rem">
+            <button class="btn" onclick="createConnector()">Save &amp; Activate Connector</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between">
+            <h2 style="margin:0">Active Connectors</h2>
+            <button class="btn secondary sm" onclick="loadConnectors()">Refresh</button>
+          </div>
+          <div style="overflow:auto;margin-top:.75rem">
+            <table>
+              <thead><tr><th>ID / Name</th><th>Type</th><th>Source</th><th></th></tr></thead>
+              <tbody id="connectorsTable"></tbody>
             </table>
           </div>
         </div>
@@ -261,9 +313,13 @@ function enterWorkspace(unlocked) {
   renderEndpoints();
   if (unlocked) {
     loadClients();
+    loadConnectors();
     loadUsers();
     loadSessions();
   }
+  const cbHint = document.getElementById("connCallbackHint");
+  if (cbHint) cbHint.textContent = ISSUER + "/callback";
+  onConnTypeChange();
 }
 
 function switchTab(name) {
@@ -331,6 +387,60 @@ async function deleteClient(id) {
     await api("/clients/" + encodeURIComponent(id), { method: "DELETE" });
     toast("Deleted client " + id, false);
     loadClients();
+  } catch (e) { toast(e.message, true); }
+}
+
+function onConnTypeChange() {
+  const t = document.getElementById("connType").value;
+  document.getElementById("connIssuerWrap").style.display = t === "oidc" ? "block" : "none";
+  document.getElementById("connOrgsWrap").style.display = t === "github" ? "block" : "none";
+  const defaults = { google: ["google", "Google"], github: ["github", "GitHub"], facebook: ["facebook", "Facebook"], oidc: ["corp-oidc", "Corporate SSO"] };
+  const [defID, defName] = defaults[t] || [t, t];
+  document.getElementById("connID").placeholder = defID;
+  document.getElementById("connName").placeholder = defName;
+}
+
+async function loadConnectors() {
+  try {
+    const data = await api("/connectors");
+    const rows = (data.connectors || []).map(c =>
+      '<tr><td><strong>' + esc(c.id) + '</strong><br><span style="color:var(--muted)">' + esc(c.name) + '</span></td>' +
+      '<td><span class="badge">' + esc(c.type) + '</span></td>' +
+      '<td>' + (c.persistent ? '<span class="badge" style="color:#6ee7b7">Saved in DB</span>' : '<span class="badge">Static</span>') + '</td>' +
+      '<td>' + (c.persistent ? '<button class="btn danger sm" onclick="deleteConnector(\'' + esc(c.id) + '\')">Delete</button>' : '') + '</td></tr>'
+    ).join("");
+    document.getElementById("connectorsTable").innerHTML = rows || '<tr><td colspan="4" style="color:var(--muted)">No connectors</td></tr>';
+  } catch (e) { toast(e.message, true); }
+}
+
+async function createConnector() {
+  const type = document.getElementById("connType").value;
+  const id = document.getElementById("connID").value.trim() || type;
+  const name = document.getElementById("connName").value.trim() || document.getElementById("connName").placeholder;
+  const cfg = {
+    client_id: document.getElementById("connClientID").value.trim(),
+    client_secret: document.getElementById("connClientSecret").value.trim(),
+    redirect_uri: ISSUER + "/callback"
+  };
+  if (type === "oidc") cfg.issuer = document.getElementById("connIssuer").value.trim();
+  if (type === "github") cfg.load_orgs = document.getElementById("connLoadOrgs").checked;
+  try {
+    const created = await api("/connectors", {
+      method: "POST",
+      body: JSON.stringify({ type, id, name, config: cfg })
+    });
+    toast("Connector activated & saved: " + created.id, false);
+    document.getElementById("connClientID").value = "";
+    document.getElementById("connClientSecret").value = "";
+    loadConnectors();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteConnector(id) {
+  try {
+    await api("/connectors/" + encodeURIComponent(id), { method: "DELETE" });
+    toast("Deleted connector " + id, false);
+    loadConnectors();
   } catch (e) { toast(e.message, true); }
 }
 

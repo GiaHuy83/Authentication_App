@@ -11,6 +11,9 @@ services:
         generateValue: true
       - key: LOG_FORMAT
         value: json
+      # Paste your free Neon.tech / Supabase / Render PostgreSQL URL to persist Clients, Users & Connectors across restarts:
+      # - key: DATABASE_URL
+      #   sync: false
       # Optional: connect Upstash / Redis Cloud for JWT blacklist & global logout
       # - key: REDIS_ADDR
       #   sync: false

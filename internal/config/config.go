@@ -164,6 +164,11 @@ func applyCloudEnvOverrides(cfg *Config) {
 	if v := os.Getenv("ADMIN_TOKEN"); v != "" {
 		cfg.AdminToken = v
 	}
+	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
+		cfg.Storage.Type = "postgres"
+		cfg.Storage.Driver = "postgres"
+		cfg.Storage.DSN = dbURL
+	}
 	if v := os.Getenv("REDIS_ADDR"); v != "" {
 		cfg.Revocation.Type = "redis"
 		cfg.Revocation.Redis.Addr = v

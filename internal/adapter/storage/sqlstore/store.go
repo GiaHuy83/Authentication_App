@@ -108,6 +108,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 			username TEXT NOT NULL,
 			user_id TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS connectors (
+			id TEXT PRIMARY KEY,
+			type TEXT NOT NULL,
+			name TEXT NOT NULL,
+			config TEXT NOT NULL
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
@@ -713,6 +719,52 @@ func (s *Store) ListPasswords(ctx context.Context) ([]domain.Password, error) {
 func (s *Store) DeletePassword(ctx context.Context, email string) error {
 	key := strings.ToLower(strings.TrimSpace(email))
 	res, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM passwords WHERE email = ?`), key)
+	return checkAffected(res, err)
+}
+
+// --- Dynamic Connectors ---
+
+func (s *Store) CreateConnector(ctx context.Context, c domain.ConnectorRecord) error {
+	_, err := s.db.ExecContext(ctx, s.rebind(
+		`INSERT INTO connectors (id, type, name, config) VALUES (?, ?, ?, ?)`,
+	), c.ID, c.Type, c.Name, string(c.Config))
+	return mapExecErr(err)
+}
+
+func (s *Store) GetConnector(ctx context.Context, id string) (domain.ConnectorRecord, error) {
+	var c domain.ConnectorRecord
+	var cfg string
+	err := s.db.QueryRowContext(ctx, s.rebind(
+		`SELECT id, type, name, config FROM connectors WHERE id = ?`,
+	), id).Scan(&c.ID, &c.Type, &c.Name, &cfg)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ConnectorRecord{}, domain.ErrNotFound
+	}
+	c.Config = []byte(cfg)
+	return c, err
+}
+
+func (s *Store) ListConnectors(ctx context.Context) ([]domain.ConnectorRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, type, name, config FROM connectors`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.ConnectorRecord
+	for rows.Next() {
+		var c domain.ConnectorRecord
+		var cfg string
+		if err := rows.Scan(&c.ID, &c.Type, &c.Name, &cfg); err != nil {
+			return nil, err
+		}
+		c.Config = []byte(cfg)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteConnector(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM connectors WHERE id = ?`), id)
 	return checkAffected(res, err)
 }
 

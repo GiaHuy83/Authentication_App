@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"dex-auth/internal/adapter/connector"
 	"dex-auth/internal/crypto"
 	"dex-auth/internal/domain"
 	"dex-auth/internal/service"
@@ -59,6 +60,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v2/refresh-tokens/{id}", s.revokeRefreshToken)
 	s.mux.HandleFunc("POST /api/v2/users/{user_id}/revoke-all", s.revokeAllUserSessions)
 	s.mux.HandleFunc("POST /api/v2/tokens/blacklist", s.blacklistJWT)
+
+	s.mux.HandleFunc("GET /api/v2/connectors", s.listConnectors)
+	s.mux.HandleFunc("POST /api/v2/connectors", s.createConnector)
+	s.mux.HandleFunc("DELETE /api/v2/connectors/{id}", s.deleteConnector)
 
 	s.mux.HandleFunc("GET /api/v2/version", s.getVersion)
 	s.mux.HandleFunc("GET /api/v2/discovery", s.getDiscovery)
@@ -236,6 +241,37 @@ func (s *Server) blacklistJWT(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"jti": in.JTI, "blacklisted": true})
+}
+
+func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request) {
+	list, err := s.svc.ListConnectors(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"connectors": list})
+}
+
+func (s *Server) createConnector(w http.ResponseWriter, r *http.Request) {
+	var spec connector.Spec
+	if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	created, err := s.svc.CreateConnector(r.Context(), spec)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) deleteConnector(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteConnector(r.Context(), r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) getVersion(w http.ResponseWriter, _ *http.Request) {

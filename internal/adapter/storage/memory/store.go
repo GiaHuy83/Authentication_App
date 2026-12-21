@@ -20,6 +20,7 @@ type Store struct {
 	deviceRequests  map[string]domain.DeviceRequest
 	deviceTokens    map[string]domain.DeviceToken
 	passwords       map[string]domain.Password
+	connectors      map[string]domain.ConnectorRecord
 	keys            domain.SigningKeys
 }
 
@@ -34,6 +35,7 @@ func New() *Store {
 		deviceRequests:  make(map[string]domain.DeviceRequest),
 		deviceTokens:    make(map[string]domain.DeviceToken),
 		passwords:       make(map[string]domain.Password),
+		connectors:      make(map[string]domain.ConnectorRecord),
 	}
 }
 
@@ -325,6 +327,48 @@ func (s *Store) DeletePassword(_ context.Context, email string) error {
 		return domain.ErrNotFound
 	}
 	delete(s.passwords, key)
+	return nil
+}
+
+// --- Dynamic Connectors ---
+
+func (s *Store) CreateConnector(_ context.Context, c domain.ConnectorRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.connectors[c.ID]; exists {
+		return domain.ErrAlreadyExists
+	}
+	s.connectors[c.ID] = c
+	return nil
+}
+
+func (s *Store) GetConnector(_ context.Context, id string) (domain.ConnectorRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c, ok := s.connectors[id]
+	if !ok {
+		return domain.ConnectorRecord{}, domain.ErrNotFound
+	}
+	return c, nil
+}
+
+func (s *Store) ListConnectors(_ context.Context) ([]domain.ConnectorRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.ConnectorRecord, 0, len(s.connectors))
+	for _, c := range s.connectors {
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (s *Store) DeleteConnector(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.connectors[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(s.connectors, id)
 	return nil
 }
 

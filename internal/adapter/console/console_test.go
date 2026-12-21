@@ -54,4 +54,22 @@ func TestConsoleUIAndProtectedAPI(t *testing.T) {
 	if rec4.Code != http.StatusOK || !strings.Contains(rec4.Body.String(), "dex_pg_callback") {
 		t.Fatalf("expected callback relay HTML, got code=%d", rec4.Code)
 	}
+
+	// 5. Dynamic Connector creation & deletion via /console/api/connectors.
+	createBody := `{"type":"github","id":"gh-dyn","name":"GitHub Dynamic","config":{"client_id":"cid","client_secret":"csec","redirect_uri":"http://127.0.0.1:5556/callback"}}`
+	req5 := httptest.NewRequest(http.MethodPost, "/console/api/connectors", strings.NewReader(createBody))
+	req5.Header.Set("Authorization", "Bearer top-secret-admin")
+	rec5 := httptest.NewRecorder()
+	h.ServeHTTP(rec5, req5)
+	if rec5.Code != http.StatusCreated || !strings.Contains(rec5.Body.String(), `"persistent":true`) {
+		t.Fatalf("expected 201 created connector, got code=%d body=%s", rec5.Code, rec5.Body.String())
+	}
+
+	req6 := httptest.NewRequest(http.MethodDelete, "/console/api/connectors/gh-dyn", nil)
+	req6.Header.Set("Authorization", "Bearer top-secret-admin")
+	rec6 := httptest.NewRecorder()
+	h.ServeHTTP(rec6, req6)
+	if rec6.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 deleting connector, got %d", rec6.Code)
+	}
 }

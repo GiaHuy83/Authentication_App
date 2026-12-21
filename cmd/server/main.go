@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	_ "github.com/lib/pq"
 
 	adminadapter "dex-auth/internal/adapter/admin"
 	"dex-auth/internal/adapter/connector"
@@ -138,6 +141,25 @@ func main() {
 		}
 		if err := reg.Register(conn); err != nil {
 			fatal(logger, "failed to register oidc connector "+oc.ID, err)
+		}
+	}
+
+	// Hydrate persisted dynamic connectors (Google, GitHub, Facebook, OIDC) saved via Developer Console.
+	if persistedConns, err := store.ListConnectors(ctx); err != nil {
+		logger.Warn("failed to load persisted connectors", slog.Any("error", err))
+	} else {
+		for _, rec := range persistedConns {
+			conn, err := factory.Build(ctx, connector.Spec{
+				Type:   rec.Type,
+				ID:     rec.ID,
+				Name:   rec.Name,
+				Config: json.RawMessage(rec.Config),
+			})
+			if err != nil {
+				logger.Warn("skipping invalid persisted connector", slog.String("connector_id", rec.ID), slog.Any("error", err))
+				continue
+			}
+			_ = reg.Upsert(conn)
 		}
 	}
 

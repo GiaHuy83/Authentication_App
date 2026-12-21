@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"dex-auth/internal/adapter/connector"
 	"dex-auth/internal/crypto"
 	"dex-auth/internal/domain"
 )
@@ -22,6 +23,7 @@ type VersionInfo struct {
 type AdminService struct {
 	store   domain.Storage
 	authSvc *AuthService
+	factory *connector.Factory
 	version string
 }
 
@@ -33,7 +35,15 @@ func NewAdminService(store domain.Storage, authSvc *AuthService, version string)
 	return &AdminService{
 		store:   store,
 		authSvc: authSvc,
+		factory: connector.NewDefaultFactory(store, nil),
 		version: version,
+	}
+}
+
+// SetConnectorFactory overrides the connector factory (useful in tests with custom HTTP clients).
+func (a *AdminService) SetConnectorFactory(f *connector.Factory) {
+	if f != nil {
+		a.factory = f
 	}
 }
 
@@ -248,6 +258,93 @@ func (a *AdminService) RevokeAllUserSessions(ctx context.Context, userID string)
 // BlacklistJWT manually blacklists a specific JWT ID (jti) in Redis for ttl.
 func (a *AdminService) BlacklistJWT(ctx context.Context, jti string, ttl time.Duration) error {
 	return a.authSvc.BlacklistJWTByID(ctx, jti, ttl)
+}
+
+// --- Dynamic Connectors (Google, GitHub, Facebook, OIDC) ---
+
+// ConnectorView represents a live connector (marking whether it is persisted in Storage).
+type ConnectorView struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	Name       string `json:"name"`
+	Persistent bool   `json:"persistent"`
+}
+
+func (a *AdminService) ListConnectors(ctx context.Context) ([]ConnectorView, error) {
+	persisted, _ := a.store.ListConnectors(ctx)
+	persistedSet := make(map[string]struct{}, len(persisted))
+	for _, rec := range persisted {
+		persistedSet[rec.ID] = struct{}{}
+	}
+	live := a.authSvc.connectors.List()
+	out := make([]ConnectorView, 0, len(live))
+	for _, info := range live {
+		_, isPersisted := persistedSet[info.ID]
+		out = append(out, ConnectorView{
+			ID:         info.ID,
+			Type:       info.Type,
+			Name:       info.Name,
+			Persistent: isPersisted,
+		})
+	}
+	return out, nil
+}
+
+// CreateConnector validates & builds an upstream connector, persists it to Storage,
+// and hot-registers it into the live Connector Registry without restarting the server.
+func (a *AdminService) CreateConnector(ctx context.Context, spec connector.Spec) (ConnectorView, error) {
+	spec.ID = strings.TrimSpace(spec.ID)
+	spec.Type = strings.ToLower(strings.TrimSpace(spec.Type))
+	if spec.ID == "" {
+		spec.ID = spec.Type
+	}
+	if spec.ID == "" || spec.Type == "" {
+		return ConnectorView{}, errors.New("connector id and type are required")
+	}
+
+	// Build first so invalid config or unreachable OIDC discovery fails before saving.
+	conn, err := a.factory.Build(ctx, spec)
+	if err != nil {
+		return ConnectorView{}, err
+	}
+	info := conn.Info()
+
+	rec := domain.ConnectorRecord{
+		ID:     info.ID,
+		Type:   spec.Type,
+		Name:   info.Name,
+		Config: []byte(spec.Config),
+	}
+	if err := a.store.CreateConnector(ctx, rec); err != nil {
+		return ConnectorView{}, err
+	}
+	if err := a.authSvc.connectors.Upsert(conn); err != nil {
+		_ = a.store.DeleteConnector(ctx, rec.ID)
+		return ConnectorView{}, err
+	}
+	a.authSvc.audit.Event(ctx, "admin.connector.created",
+		slog.String("connector_id", info.ID),
+		slog.String("connector_type", spec.Type),
+	)
+	return ConnectorView{
+		ID:         info.ID,
+		Type:       info.Type,
+		Name:       info.Name,
+		Persistent: true,
+	}, nil
+}
+
+// DeleteConnector removes a persisted connector from Storage and the live Registry.
+func (a *AdminService) DeleteConnector(ctx context.Context, id string) error {
+	if id == "" {
+		return errors.New("connector id is required")
+	}
+	if err := a.store.DeleteConnector(ctx, id); err != nil {
+		return err
+	}
+	a.authSvc.connectors.Delete(id)
+	a.authSvc.audit.Event(ctx, "admin.connector.deleted", slog.String("connector_id", id))
+	return nil
 }
 
 // --- System ---

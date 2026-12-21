@@ -149,6 +149,14 @@ type ConnectorInfo struct {
 	Name string `json:"name"`
 }
 
+// ConnectorRecord persists a dynamically configured upstream IdP connector in Storage.
+type ConnectorRecord struct {
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Name   string `json:"name"`
+	Config []byte `json:"config,omitempty"`
+}
+
 // TokenResponse is the standard OAuth2/OIDC /token JSON response.
 type TokenResponse struct {
 	AccessToken  string `json:"access_token"`

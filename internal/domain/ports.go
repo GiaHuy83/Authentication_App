@@ -57,6 +57,12 @@ type Storage interface {
 	ListPasswords(ctx context.Context) ([]Password, error)
 	DeletePassword(ctx context.Context, email string) error
 
+	// Dynamic Connectors (persisted upstream IdPs)
+	CreateConnector(ctx context.Context, c ConnectorRecord) error
+	GetConnector(ctx context.Context, id string) (ConnectorRecord, error)
+	ListConnectors(ctx context.Context) ([]ConnectorRecord, error)
+	DeleteConnector(ctx context.Context, id string) error
+
 	// Garbage Collection
 	GarbageCollect(ctx context.Context, now time.Time) (int, error)
 }
