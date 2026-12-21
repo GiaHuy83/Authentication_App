@@ -352,6 +352,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
       <button class="tab" data-tab="connectors" onclick="switchTab('connectors')">Connectors (IdPs)</button>
       <button class="tab" data-tab="users" onclick="switchTab('users')">Users &amp; Sessions</button>
       <button class="tab" data-tab="playground" onclick="switchTab('playground')">OIDC Playground</button>
+      <button id="tabBtnMonitoring" class="tab" data-tab="monitoring" style="display:none" onclick="switchTab('monitoring')">Monitoring (Owner)</button>
     </div>
 
     <!-- TAB 1: Overview -->
@@ -610,6 +611,62 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
         <pre id="pgActionOut"></pre>
       </div>
     </section>
+
+    <!-- TAB 5: Super-Admin Only Monitoring Dashboard -->
+    <section id="tab-monitoring" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <h3 style="margin:0 0 0.25rem">Live Production Telemetry</h3>
+            <div class="row" style="font-size:0.8rem">
+              <span id="monStorageBadge" class="pill">Storage: &mdash;</span>
+              <span id="monRedisBadge" class="pill">Redis: &mdash;</span>
+              <span id="monUptimeBadge" class="pill">Uptime: &mdash;</span>
+            </div>
+          </div>
+          <div class="row">
+            <label class="row" style="margin:0;font-size:0.8rem;cursor:pointer">
+              <input id="monAutoRefresh" type="checkbox" checked style="width:auto"> Auto (5s)
+            </label>
+            <button class="btn secondary sm" onclick="loadMonitoring()">Refresh</button>
+            <a class="btn secondary sm" href="/metrics" target="_blank" style="text-decoration:none">Raw /metrics</a>
+            <button class="btn sm" onclick="downloadMonitoringJSON()">Export JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Total Requests</div><div id="mTotalReq" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">P95 Latency</div><div id="mP95" class="stat-val">0 ms</div></div>
+        <div class="stat"><div class="stat-label">In-Flight</div><div id="mInFlight" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Rate Limited (429)</div><div id="mRate429" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Goroutines</div><div id="mGoroutines" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Heap Memory</div><div id="mHeap" class="stat-val">0 MB</div></div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h3>Request Throughput Trend (Live)</h3>
+          <svg id="monSparkline" viewBox="0 0 420 110" style="width:100%;height:120px;background:rgba(4,7,15,0.65);border:1px solid var(--border);border-radius:12px"></svg>
+          <p id="monAvgNote" style="color:var(--muted);font-size:0.78rem;margin:0.5rem 0 0">Collecting samples every 5 seconds...</p>
+        </div>
+
+        <div class="card">
+          <h3>Latency Distribution (Histogram)</h3>
+          <div id="monLatencyBars"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Traffic Breakdown by Route &amp; Status</h3>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>Method</th><th>Route</th><th>Status</th><th>Requests</th><th style="width:30%">Share</th></tr></thead>
+            <tbody id="monRoutesTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </div>
 </main>
 
@@ -617,8 +674,13 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 const ISSUER = {{.IssuerURL}} || window.location.origin;
 let adminToken = sessionStorage.getItem("aegis_console_token") || "";
 let currentDev = null;
+let isSuperAdmin = false;
 let activeOrgID = "";
 let pgTokens = JSON.parse(sessionStorage.getItem("aegis_pg_tokens") || "null");
+let monTimer = null;
+let monLastTotal = null;
+let monHistory = [];
+let monLastSnapshot = null;
 
 function toast(msg, isErr) {
   const el = document.getElementById("toast");
@@ -684,6 +746,7 @@ async function unlockWithToken() {
   try {
     const me = await api("/me");
     currentDev = me.developer;
+    isSuperAdmin = !!me.is_super_admin;
     sessionStorage.setItem("aegis_console_token", adminToken);
     enterWorkspace(true);
     toast("Signed in as " + (currentDev.email || "Admin"), false);
@@ -701,6 +764,8 @@ function openPlaygroundOnly() {
 function lockConsole() {
   adminToken = "";
   currentDev = null;
+  isSuperAdmin = false;
+  if (monTimer) { clearInterval(monTimer); monTimer = null; }
   sessionStorage.removeItem("aegis_console_token");
   document.getElementById("workspace").style.display = "none";
   document.getElementById("gate").style.display = "block";
@@ -724,6 +789,8 @@ function enterWorkspace(unlocked) {
     st.textContent = "Playground Mode";
   }
   document.getElementById("lockBtn").style.display = "inline-block";
+  const monTabBtn = document.getElementById("tabBtnMonitoring");
+  if (monTabBtn) monTabBtn.style.display = (unlocked && isSuperAdmin) ? "inline-block" : "none";
   renderEndpoints();
   if (unlocked) {
     loadOrgs();
@@ -731,6 +798,7 @@ function enterWorkspace(unlocked) {
     loadConnectors();
     loadUsers();
     loadSessions();
+    if (isSuperAdmin) loadMonitoring();
   }
   const cbHint = document.getElementById("connCallbackHint");
   if (cbHint) cbHint.textContent = ISSUER + "/callback";
@@ -869,6 +937,106 @@ async function removeMember(devID) {
 function switchTab(name) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + name));
+  if (name === "monitoring" && isSuperAdmin) {
+    loadMonitoring();
+    if (!monTimer) {
+      monTimer = setInterval(() => {
+        const auto = document.getElementById("monAutoRefresh");
+        if (auto && auto.checked && document.getElementById("tab-monitoring").classList.contains("active")) {
+          loadMonitoring();
+        }
+      }, 5000);
+    }
+  }
+}
+
+async function loadMonitoring() {
+  if (!isSuperAdmin) return;
+  try {
+    const data = await api("/monitoring");
+    monLastSnapshot = data;
+    const m = data.metrics || {};
+
+    document.getElementById("monStorageBadge").textContent = "Storage: " + (data.storage_type || "memory");
+    const rBadge = document.getElementById("monRedisBadge");
+    rBadge.className = data.redis_healthy ? "pill live" : "pill";
+    rBadge.textContent = "Revocation (" + (data.revocation_type || "memory") + "): " + (data.redis_healthy ? "Healthy" : "Degraded");
+    document.getElementById("monUptimeBadge").textContent = "Uptime: " + formatUptime(m.uptime_seconds || 0);
+
+    document.getElementById("mTotalReq").textContent = m.total_requests || 0;
+    document.getElementById("mP95").textContent = (m.p95_latency_ms || 0).toFixed(1) + " ms";
+    document.getElementById("mInFlight").textContent = m.in_flight || 0;
+    document.getElementById("mRate429").textContent = m.rate_limited_429 || 0;
+    document.getElementById("mGoroutines").textContent = m.goroutines || 0;
+    document.getElementById("mHeap").textContent = (m.heap_alloc_mb || 0).toFixed(2) + " MB";
+
+    const curTotal = m.total_requests || 0;
+    const delta = monLastTotal === null ? 0 : Math.max(0, curTotal - monLastTotal);
+    monLastTotal = curTotal;
+    monHistory.push(delta);
+    if (monHistory.length > 30) monHistory.shift();
+    renderSparkline(monHistory);
+    document.getElementById("monAvgNote").textContent =
+      "Avg latency: " + (m.avg_latency_ms || 0).toFixed(2) + " ms · GC cycles: " + (m.num_gc || 0) + " · Sys mem: " + (m.sys_mem_mb || 0).toFixed(1) + " MB";
+
+    const buckets = m.latency_buckets || [];
+    const maxB = Math.max(1, ...buckets.map(b => b.count));
+    document.getElementById("monLatencyBars").innerHTML = buckets.map(b => {
+      const pct = Math.round((b.count / maxB) * 100);
+      return '<div style="display:flex;align-items:center;gap:0.6rem;margin-bottom:0.42rem;font-size:0.78rem">' +
+        '<code style="min-width:64px;color:var(--muted)">' + esc(b.label) + '</code>' +
+        '<div style="flex:1;height:9px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden">' +
+        '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#6366f1,#06b6d4);border-radius:999px"></div></div>' +
+        '<span style="min-width:36px;text-align:right">' + b.count + '</span></div>';
+    }).join("");
+
+    const routes = m.routes || [];
+    const totalR = Math.max(1, routes.reduce((acc, r) => acc + r.count, 0));
+    document.getElementById("monRoutesTable").innerHTML = routes.map(r => {
+      const pct = Math.round((r.count / totalR) * 100);
+      const pillCls = r.status === "2xx" ? "pill live" : (r.status === "5xx" ? "pill" : "pill");
+      return '<tr><td><code>' + esc(r.method) + '</code></td><td><code>' + esc(r.path) + '</code></td>' +
+        '<td><span class="' + pillCls + '">' + esc(r.status) + '</span></td>' +
+        '<td><strong>' + r.count + '</strong></td>' +
+        '<td><div style="height:8px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden">' +
+        '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#6366f1,#10b981)"></div></div></td></tr>';
+    }).join("") || '<tr><td colspan="5" style="color:var(--muted)">No traffic recorded yet</td></tr>';
+  } catch (e) { toast(e.message, true); }
+}
+
+function renderSparkline(vals) {
+  const svg = document.getElementById("monSparkline");
+  if (!svg || !vals.length) return;
+  const w = 420, h = 110, pad = 12;
+  const maxV = Math.max(1, ...vals);
+  const step = vals.length > 1 ? (w - pad * 2) / (vals.length - 1) : 0;
+  const pts = vals.map((v, i) => {
+    const x = pad + i * step;
+    const y = h - pad - ((v / maxV) * (h - pad * 2));
+    return x.toFixed(1) + "," + y.toFixed(1);
+  }).join(" ");
+  const area = pad + "," + (h - pad) + " " + pts + " " + (pad + (vals.length - 1) * step).toFixed(1) + "," + (h - pad);
+  svg.innerHTML =
+    '<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6366f1" stop-opacity="0.45"/><stop offset="100%" stop-color="#06b6d4" stop-opacity="0.02"/></linearGradient></defs>' +
+    '<polygon points="' + area + '" fill="url(#sg)"/>' +
+    '<polyline points="' + pts + '" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
+}
+
+function formatUptime(sec) {
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return h > 0 ? (h + "h " + m + "m") : (m > 0 ? (m + "m " + rem + "s") : (rem + "s"));
+}
+
+function downloadMonitoringJSON() {
+  if (!monLastSnapshot) return;
+  const blob = new Blob([JSON.stringify(monLastSnapshot, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "aegis-monitoring-" + Date.now() + ".json";
+  a.click();
 }
 
 function renderEndpoints() {
@@ -1148,6 +1316,7 @@ async function handlePendingPlaygroundCallback() {
     try {
       const me = await api("/me");
       currentDev = me.developer;
+      isSuperAdmin = !!me.is_super_admin;
       enterWorkspace(true);
       toast("Signed in via " + (currentDev.provider || "OIDC") + " as " + currentDev.email, false);
       return;
@@ -1200,6 +1369,7 @@ function esc(s) {
     try {
       const me = await api("/me");
       currentDev = me.developer;
+      isSuperAdmin = !!me.is_super_admin;
       enterWorkspace(true);
     } catch { adminToken = ""; }
   }

@@ -13,6 +13,7 @@ import (
 	"dex-auth/internal/adapter/console"
 	"dex-auth/internal/adapter/storage/memory"
 	"dex-auth/internal/domain"
+	"dex-auth/internal/observability"
 	"dex-auth/internal/service"
 )
 
@@ -37,6 +38,9 @@ func TestConsoleUIProtectedAPIAndOIDCOrgAuth(t *testing.T) {
 	orgSvc := service.NewOrgService(store)
 
 	h := console.NewHandler(authSvc, adminSvc, orgSvc, "Aegis Auth", "http://127.0.0.1:5556", "top-secret-admin")
+	m := observability.NewMetrics()
+	m.ObserveRequest("GET", "/auth", 200, 15_000_000)
+	h.ConfigureMonitoring(m, []string{"owner@company.com"}, "postgres", "upstash")
 
 	// 1. GET /console serves HTML page & /console/providers lists GitHub.
 	rec := httptest.NewRecorder()
@@ -130,5 +134,22 @@ func TestConsoleUIProtectedAPIAndOIDCOrgAuth(t *testing.T) {
 	h.ServeHTTP(rec6, req6)
 	if rec6.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 deleting connector, got %d", rec6.Code)
+	}
+
+	// 6. Monitoring dashboard MUST return 403 for non-super-admin developer (jane.doe@example.com),
+	// and 200 OK once jane.doe@example.com is granted Super Admin.
+	monReq := httptest.NewRequest(http.MethodGet, "/console/api/monitoring", nil)
+	monReq.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	monRec := httptest.NewRecorder()
+	h.ServeHTTP(monRec, monReq)
+	if monRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-super-admin on /console/api/monitoring, got %d", monRec.Code)
+	}
+
+	h.ConfigureMonitoring(m, []string{"jane.doe@example.com"}, "postgres", "upstash")
+	monRec2 := httptest.NewRecorder()
+	h.ServeHTTP(monRec2, monReq)
+	if monRec2.Code != http.StatusOK || !strings.Contains(monRec2.Body.String(), `"storage_type":"postgres"`) {
+		t.Fatalf("expected 200 for super-admin on /console/api/monitoring, got %d body=%s", monRec2.Code, monRec2.Body.String())
 	}
 }

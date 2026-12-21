@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"dex-auth/internal/adapter/connector"
@@ -21,6 +22,7 @@ type Config struct {
 	ListenAddr        string                  `json:"listen_addr"`
 	AdminListenAddr   string                  `json:"admin_listen_addr,omitempty"`
 	AdminToken        string                  `json:"admin_token,omitempty"`
+	SuperAdminEmails  []string                `json:"super_admin_emails,omitempty"` // emails allowed to view Monitoring Dashboard
 	GRPC              grpcserver.Config       `json:"grpc,omitempty"`
 	FrontendName      string                  `json:"frontend_name"`
 	SkipApproval      bool                    `json:"skip_approval_screen"`
@@ -174,6 +176,15 @@ func applyCloudEnvOverrides(cfg *Config) {
 	}
 	if v := os.Getenv("ADMIN_TOKEN"); v != "" {
 		cfg.AdminToken = v
+	}
+	if v := os.Getenv("SUPER_ADMIN_EMAILS"); v != "" {
+		parts := strings.Split(v, ",")
+		cfg.SuperAdminEmails = nil
+		for _, p := range parts {
+			if e := strings.ToLower(strings.TrimSpace(p)); e != "" {
+				cfg.SuperAdminEmails = append(cfg.SuperAdminEmails, e)
+			}
+		}
 	}
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
 		cfg.Storage.Type = "postgres"

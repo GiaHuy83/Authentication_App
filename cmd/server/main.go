@@ -239,6 +239,7 @@ func main() {
 	metrics := observability.NewMetrics()
 	oidcHandler := httpadapter.NewServer(authSvc, cfg.FrontendName)
 	consoleHandler := console.NewHandler(authSvc, adminSvc, orgSvc, cfg.FrontendName, cfg.Issuer, cfg.AdminToken)
+	consoleHandler.ConfigureMonitoring(metrics, cfg.SuperAdminEmails, cfg.Storage.Type, cfg.Revocation.Type)
 
 	rootMux := http.NewServeMux()
 	rootMux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {

@@ -11,6 +11,7 @@ import (
 	adminadapter "dex-auth/internal/adapter/admin"
 	"dex-auth/internal/crypto"
 	"dex-auth/internal/domain"
+	"dex-auth/internal/observability"
 	"dex-auth/internal/service"
 )
 
@@ -19,14 +20,18 @@ type devCtxKey struct{}
 // Handler serves the Identity Console UI (/console), built-in OIDC callback (/console/callback),
 // public login providers list (/console/providers), and OIDC-JWT / Admin-Token protected API (/console/api/*).
 type Handler struct {
-	issuerName string
-	issuerURL  string
-	adminToken string
-	authSvc    *service.AuthService
-	adminSvc   *service.AdminService
-	orgSvc     *service.OrgService
-	adminAPI   http.Handler
-	mux        *http.ServeMux
+	issuerName       string
+	issuerURL        string
+	adminToken       string
+	superAdminEmails map[string]struct{}
+	storageType      string
+	revocationType   string
+	metrics          *observability.Metrics
+	authSvc          *service.AuthService
+	adminSvc         *service.AdminService
+	orgSvc           *service.OrgService
+	adminAPI         http.Handler
+	mux              *http.ServeMux
 }
 
 // NewHandler creates the Identity Console HTTP handler supporting both OIDC JWT login
@@ -36,17 +41,43 @@ func NewHandler(authSvc *service.AuthService, adminSvc *service.AdminService, or
 		issuerName = "Aegis Auth"
 	}
 	h := &Handler{
-		issuerName: issuerName,
-		issuerURL:  strings.TrimRight(issuerURL, "/"),
-		adminToken: adminToken,
-		authSvc:    authSvc,
-		adminSvc:   adminSvc,
-		orgSvc:     orgSvc,
-		adminAPI:   adminadapter.NewServer(adminSvc, adminToken),
-		mux:        http.NewServeMux(),
+		issuerName:       issuerName,
+		issuerURL:        strings.TrimRight(issuerURL, "/"),
+		adminToken:       adminToken,
+		superAdminEmails: make(map[string]struct{}),
+		authSvc:          authSvc,
+		adminSvc:         adminSvc,
+		orgSvc:           orgSvc,
+		adminAPI:         adminadapter.NewServer(adminSvc, adminToken),
+		mux:              http.NewServeMux(),
 	}
 	h.routes()
 	return h
+}
+
+// ConfigureMonitoring attaches Prometheus metrics, backend info, and the exclusive list of
+// Super-Admin emails allowed to access the built-in Monitoring Dashboard.
+func (h *Handler) ConfigureMonitoring(m *observability.Metrics, superAdminEmails []string, storageType, revocationType string) {
+	h.metrics = m
+	h.storageType = storageType
+	h.revocationType = revocationType
+	h.superAdminEmails = make(map[string]struct{}, len(superAdminEmails))
+	for _, e := range superAdminEmails {
+		if norm := strings.ToLower(strings.TrimSpace(e)); norm != "" {
+			h.superAdminEmails[norm] = struct{}{}
+		}
+	}
+}
+
+func (h *Handler) isSuperAdmin(dev domain.Developer) bool {
+	if dev.Provider == "admin_token" {
+		return true
+	}
+	if dev.Email == "" {
+		return false
+	}
+	_, ok := h.superAdminEmails[strings.ToLower(strings.TrimSpace(dev.Email))]
+	return ok
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +91,7 @@ func (h *Handler) routes() {
 
 	// Developer Profile, Organization Management & Per-Org Config endpoints.
 	h.mux.Handle("GET /console/api/me", h.requireAuth(http.HandlerFunc(h.handleMe)))
+	h.mux.Handle("GET /console/api/monitoring", h.requireAuth(http.HandlerFunc(h.handleMonitoring)))
 	h.mux.Handle("GET /console/api/orgs", h.requireAuth(http.HandlerFunc(h.handleListOrgs)))
 	h.mux.Handle("POST /console/api/orgs", h.requireAuth(http.HandlerFunc(h.handleCreateOrg)))
 	h.mux.Handle("GET /console/api/orgs/{id}/members", h.requireAuth(http.HandlerFunc(h.handleListMembers)))
@@ -159,8 +191,36 @@ func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
 		orgs, _ = h.orgSvc.ListOrganizations(r.Context(), dev.ID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"developer":     dev,
-		"organizations": orgs,
+		"developer":      dev,
+		"organizations":  orgs,
+		"is_super_admin": h.isSuperAdmin(dev),
+	})
+}
+
+func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request) {
+	dev := developerFromCtx(r.Context())
+	if !h.isSuperAdmin(dev) {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "forbidden: monitoring dashboard is restricted to super admin account",
+		})
+		return
+	}
+	var snap observability.MetricsSnapshot
+	if h.metrics != nil {
+		snap = h.metrics.Snapshot()
+	}
+	redisHealthy := true
+	if h.authSvc != nil {
+		if err := h.authSvc.ReadyCheck(r.Context()); err != nil {
+			redisHealthy = false
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"metrics":         snap,
+		"storage_type":    h.storageType,
+		"revocation_type": h.revocationType,
+		"redis_healthy":   redisHealthy,
+		"owner_email":     dev.Email,
 	})
 }
 

@@ -63,6 +63,104 @@ func (m *Metrics) ObserveRequest(method, path string, status int, dur time.Durat
 	m.mu.Unlock()
 }
 
+// RouteMetric summarizes request volume for a single (method, path, status_class) tuple.
+type RouteMetric struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Count  int64  `json:"count"`
+}
+
+// LatencyBucket represents a Prometheus-style cumulative latency bucket.
+type LatencyBucket struct {
+	Label string `json:"label"`
+	Count int64  `json:"count"`
+}
+
+// MetricsSnapshot is the JSON payload served to the built-in Super-Admin Monitoring Dashboard.
+type MetricsSnapshot struct {
+	TimestampUnix  int64           `json:"timestamp_unix"`
+	UptimeSeconds  float64         `json:"uptime_seconds"`
+	TotalRequests  int64           `json:"total_requests"`
+	InFlight       int64           `json:"in_flight"`
+	RateLimited429 int64           `json:"rate_limited_429"`
+	LoadShed503    int64           `json:"load_shed_503"`
+	AvgLatencyMs   float64         `json:"avg_latency_ms"`
+	P95LatencyMs   float64         `json:"p95_latency_ms"`
+	Goroutines     int             `json:"goroutines"`
+	HeapAllocMB    float64         `json:"heap_alloc_mb"`
+	SysMemMB       float64         `json:"sys_mem_mb"`
+	NumGC          uint32          `json:"num_gc"`
+	Routes         []RouteMetric   `json:"routes"`
+	LatencyBuckets []LatencyBucket `json:"latency_buckets"`
+}
+
+// Snapshot returns a real-time JSON snapshot of all Prometheus metrics for the owner dashboard.
+func (m *Metrics) Snapshot() MetricsSnapshot {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+
+	m.mu.RLock()
+	routes := make([]RouteMetric, 0, len(m.reqCounts))
+	for k, cnt := range m.reqCounts {
+		parts := strings.Split(k, "|")
+		if len(parts) == 3 {
+			routes = append(routes, RouteMetric{
+				Method: parts[0],
+				Path:   parts[1],
+				Status: parts[2],
+				Count:  cnt,
+			})
+		}
+	}
+	sort.Slice(routes, func(i, j int) bool { return routes[i].Count > routes[j].Count })
+
+	total := m.latCount
+	avgMs := 0.0
+	if total > 0 {
+		avgMs = (m.latSum / float64(total)) * 1000.0
+	}
+
+	buckets := make([]LatencyBucket, 0, len(m.buckets)+1)
+	p95Ms := 0.0
+	p95Target := int64(float64(total) * 0.95)
+	if total > 0 && p95Target == 0 {
+		p95Target = 1
+	}
+	for i, bound := range m.buckets {
+		cnt := m.bCounts[i]
+		buckets = append(buckets, LatencyBucket{
+			Label: fmt.Sprintf("<=%dms", int(bound*1000)),
+			Count: cnt,
+		})
+		if p95Ms == 0 && total > 0 && cnt >= p95Target {
+			p95Ms = bound * 1000.0
+		}
+	}
+	buckets = append(buckets, LatencyBucket{Label: "+Inf", Count: total})
+	if p95Ms == 0 && total > 0 {
+		p95Ms = m.buckets[len(m.buckets)-1] * 1000.0
+	}
+	m.mu.RUnlock()
+
+	return MetricsSnapshot{
+		TimestampUnix:  time.Now().Unix(),
+		UptimeSeconds:  time.Since(m.startTime).Seconds(),
+		TotalRequests:  total,
+		InFlight:       m.inFlight.Load(),
+		RateLimited429: m.rateLimited.Load(),
+		LoadShed503:    m.shedLoaded.Load(),
+		AvgLatencyMs:   avgMs,
+		P95LatencyMs:   p95Ms,
+		Goroutines:     runtime.NumGoroutine(),
+		HeapAllocMB:    float64(mem.Alloc) / (1024 * 1024),
+		SysMemMB:       float64(mem.Sys) / (1024 * 1024),
+		NumGC:          mem.NumGC,
+		Routes:         routes,
+		LatencyBuckets: buckets,
+	}
+}
+
 // Handler serves Prometheus text exposition format (version 0.0.4) at GET /metrics.
 func (m *Metrics) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
