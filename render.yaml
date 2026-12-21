@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: dex-auth-app
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz/ready
+    envVars:
+      - key: ADMIN_LISTEN_ADDR
+        value: ""
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: LOG_FORMAT
+        value: json
+      # Optional: connect Upstash / Redis Cloud for JWT blacklist & global logout
+      # - key: REDIS_ADDR
+      #   sync: false
+      # - key: REDIS_PASSWORD
+      #   sync: false
+      # - key: REDIS_TLS
+      #   value: "true"

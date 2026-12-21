@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+package api;
+
+option go_package = "dex-auth/api/v2;api";
+
+// Client represents an OAuth2/OIDC client application.
+message Client {
+  string id = 1;
+  string secret = 2;
+  repeated string redirect_uris = 3;
+  repeated string trusted_peers = 4;
+  bool public = 5;
+  string name = 6;
+  string logo_url = 7;
+}
+
+message CreateClientReq { Client client = 1; }
+message CreateClientResp { bool already_exists = 1; Client client = 2; }
+
+message UpdateClientReq {
+  string id = 1;
+  repeated string redirect_uris = 2;
+  repeated string trusted_peers = 3;
+  string name = 4;
+  string logo_url = 5;
+}
+message UpdateClientResp { bool not_found = 1; }
+
+message DeleteClientReq { string id = 1; }
+message DeleteClientResp { bool not_found = 1; }
+
+message Password {
+  string email = 1;
+  bytes hash = 2;
+  string username = 3;
+  string user_id = 4;
+}
+
+message CreatePasswordReq { Password password = 1; }
+message CreatePasswordResp { bool already_exists = 1; }
+
+message UpdatePasswordReq {
+  string email = 1;
+  bytes new_hash = 2;
+  string new_username = 3;
+}
+message UpdatePasswordResp { bool not_found = 1; }
+
+message DeletePasswordReq { string email = 1; }
+message DeletePasswordResp { bool not_found = 1; }
+
+message ListPasswordReq {}
+message ListPasswordResp { repeated Password passwords = 1; }
+
+message VerifyPasswordReq { string email = 1; string password = 2; }
+message VerifyPasswordResp { bool verified = 1; bool not_found = 2; }
+
+message RefreshTokenRef {
+  string id = 1;
+  string client_id = 2;
+  int64 created_at = 5;
+  int64 last_used = 6;
+}
+
+message ListRefreshReq { string user_id = 1; }
+message ListRefreshResp { repeated RefreshTokenRef refresh_tokens = 1; }
+
+message RevokeRefreshReq { string user_id = 1; string client_id = 2; }
+message RevokeRefreshResp { bool not_found = 1; }
+
+message VersionReq {}
+message VersionResp { string server = 1; int32 api = 2; }
+
+// Dex Management API v2 (gRPC contract matching DexIdP).
+service Dex {
+  rpc CreateClient(CreateClientReq) returns (CreateClientResp) {}
+  rpc UpdateClient(UpdateClientReq) returns (UpdateClientResp) {}
+  rpc DeleteClient(DeleteClientReq) returns (DeleteClientResp) {}
+
+  rpc CreatePassword(CreatePasswordReq) returns (CreatePasswordResp) {}
+  rpc UpdatePassword(UpdatePasswordReq) returns (UpdatePasswordResp) {}
+  rpc DeletePassword(DeletePasswordReq) returns (DeletePasswordResp) {}
+  rpc ListPasswords(ListPasswordReq) returns (ListPasswordResp) {}
+  rpc VerifyPassword(VerifyPasswordReq) returns (VerifyPasswordResp) {}
+
+  rpc ListRefresh(ListRefreshReq) returns (ListRefreshResp) {}
+  rpc RevokeRefresh(RevokeRefreshReq) returns (RevokeRefreshResp) {}
+
+  rpc GetVersion(VersionReq) returns (VersionResp) {}
+}

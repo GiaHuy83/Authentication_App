@@ -1,0 +1,33 @@
+# Go build artifacts & binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/bin/
+/dist/
+dex-auth
+
+# Local environment & secret configs (keep config.example.json tracked)
+.env
+.env.*
+config.json
+config.local.json
+*.pem
+*.key
+*.crt
+
+# SQLite local DB files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# IDE / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

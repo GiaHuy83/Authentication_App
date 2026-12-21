@@ -1,0 +1,61 @@
+{
+  "issuer": "http://127.0.0.1:5556",
+  "listen_addr": "127.0.0.1:5556",
+  "admin_listen_addr": "127.0.0.1:5557",
+  "admin_token": "dev-admin-token",
+  "frontend_name": "Dex Auth App",
+  "skip_approval_screen": false,
+  "enable_password_db": true,
+  "enable_mock_idp": true,
+  "logging": {
+    "level": "info",
+    "format": "json",
+    "add_source": false
+  },
+  "storage": {
+    "type": "memory"
+  },
+  "revocation": {
+    "type": "memory",
+    "redis": {
+      "addr": "127.0.0.1:6379",
+      "password": "",
+      "db": 0,
+      "key_prefix": "dex:"
+    }
+  },
+  "expiry": {
+    "signing_keys": "6h",
+    "id_tokens": "24h",
+    "auth_requests": "24h",
+    "auth_codes": "5m",
+    "device_requests": "5m",
+    "device_poll_interval": "5s",
+    "refresh_token_reuse_window": "3s",
+    "refresh_token_lifetime": "720h"
+  },
+  "static_clients": [
+    {
+      "id": "example-app",
+      "secret": "example-app-secret",
+      "name": "Example Web App",
+      "redirect_uris": [
+        "http://127.0.0.1:5555/callback"
+      ]
+    },
+    {
+      "id": "example-cli",
+      "name": "Example Public CLI",
+      "public": true
+    }
+  ],
+  "static_passwords": [
+    {
+      "email": "admin@example.com",
+      "password": "password",
+      "username": "admin",
+      "user_id": "08a8684b-db88-4b73-90a9-3cd1661f5466"
+    }
+  ],
+  "connectors": []
+}

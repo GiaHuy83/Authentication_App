@@ -1,0 +1,299 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	adminadapter "dex-auth/internal/adapter/admin"
+	"dex-auth/internal/adapter/connector"
+	"dex-auth/internal/adapter/connector/local"
+	"dex-auth/internal/adapter/connector/mock"
+	"dex-auth/internal/adapter/connector/oidc"
+	"dex-auth/internal/adapter/console"
+	httpadapter "dex-auth/internal/adapter/http"
+	memrevocation "dex-auth/internal/adapter/revocation/memory"
+	redisrevocation "dex-auth/internal/adapter/revocation/redis"
+	"dex-auth/internal/adapter/storage/memory"
+	"dex-auth/internal/adapter/storage/sqlstore"
+	"dex-auth/internal/config"
+	"dex-auth/internal/crypto"
+	"dex-auth/internal/domain"
+	"dex-auth/internal/observability"
+	"dex-auth/internal/service"
+)
+
+func fatal(logger *slog.Logger, msg string, err error) {
+	logger.Error(msg, slog.Any("error", err))
+	os.Exit(1)
+}
+
+func main() {
+	configPath := flag.String("config", "", "Path to JSON config file (optional; defaults to built-in dev config)")
+	flag.Parse()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		bootLogger := observability.NewLogger(observability.LogConfig{Level: "info", Format: "json"}, os.Stderr)
+		fatal(bootLogger, "failed to load config", err)
+	}
+
+	logger := observability.NewLogger(cfg.Logging, os.Stdout)
+	slog.SetDefault(logger)
+
+	// 1. Storage adapter (in-memory by default, or SQL via database/sql when driver is linked).
+	store, cleanupDB, err := initStorage(ctx, cfg.Storage)
+	if err != nil {
+		fatal(logger, "failed to init storage", err)
+	}
+	defer cleanupDB()
+
+	// 1b. Revocation store (in-memory by default, or Redis for JWT blacklist & session index).
+	revStore, cleanupRev, err := initRevocation(ctx, logger, cfg.Revocation)
+	if err != nil {
+		fatal(logger, "failed to init revocation store", err)
+	}
+	defer cleanupRev()
+
+	// Seed static OAuth2 clients (ignore ErrAlreadyExists on persistent restarts).
+	for _, c := range cfg.StaticClients {
+		err := store.CreateClient(ctx, domain.Client{
+			ID:           c.ID,
+			Secret:       c.Secret,
+			Name:         c.Name,
+			Public:       c.Public,
+			RedirectURIs: c.RedirectURIs,
+			TrustedPeers: c.TrustedPeers,
+		})
+		if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
+			fatal(logger, "failed to seed static client "+c.ID, err)
+		}
+	}
+
+	// Seed built-in Public PKCE client for the Developer Console OIDC Playground.
+	_ = store.CreateClient(ctx, domain.Client{
+		ID:           "dex-playground",
+		Name:         "Dex OIDC Playground",
+		Public:       true,
+		RedirectURIs: []string{cfg.Issuer + "/console/callback"},
+	})
+
+	// Seed static local passwords.
+	for _, p := range cfg.StaticPasswords {
+		hash := p.Hash
+		if hash == "" && p.Password != "" {
+			hash, err = crypto.HashPassword(p.Password)
+			if err != nil {
+				fatal(logger, "failed to hash password for "+p.Email, err)
+			}
+		}
+		err := store.CreatePassword(ctx, domain.Password{
+			Email:    p.Email,
+			Hash:     hash,
+			Username: p.Username,
+			UserID:   p.UserID,
+		})
+		if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
+			fatal(logger, "failed to seed static password "+p.Email, err)
+		}
+	}
+
+	// 2. Connector registry & Open/Closed Connector Factory.
+	reg := connector.NewRegistry()
+	factory := connector.NewDefaultFactory(store, nil)
+
+	if cfg.EnablePasswordDB {
+		if err := reg.Register(local.New("local", "Email & Password", store)); err != nil {
+			fatal(logger, "failed to register local connector", err)
+		}
+	}
+	if cfg.EnableMockIdP {
+		if err := reg.Register(mock.New("mock", "Mock Federated IdP")); err != nil {
+			fatal(logger, "failed to register mock connector", err)
+		}
+	}
+	for _, spec := range cfg.Connectors {
+		conn, err := factory.Build(ctx, spec)
+		if err != nil {
+			fatal(logger, "failed to build connector "+spec.ID, err)
+		}
+		if err := reg.Register(conn); err != nil {
+			fatal(logger, "failed to register connector "+spec.ID, err)
+		}
+	}
+	for _, oc := range cfg.OIDCConnectors {
+		conn, err := oidc.New(ctx, oc, nil)
+		if err != nil {
+			fatal(logger, "failed to init oidc connector "+oc.ID, err)
+		}
+		if err := reg.Register(conn); err != nil {
+			fatal(logger, "failed to register oidc connector "+oc.ID, err)
+		}
+	}
+
+	// 3. Parse durations and build Use-Case Services.
+	signingExpiry, err := config.ParseDuration(cfg.Expiry.SigningKeys, 6*time.Hour)
+	if err != nil {
+		fatal(logger, "invalid signing_keys duration", err)
+	}
+	idTokenExpiry, err := config.ParseDuration(cfg.Expiry.IDTokens, 24*time.Hour)
+	if err != nil {
+		fatal(logger, "invalid id_tokens duration", err)
+	}
+	authReqExpiry, err := config.ParseDuration(cfg.Expiry.AuthRequests, 24*time.Hour)
+	if err != nil {
+		fatal(logger, "invalid auth_requests duration", err)
+	}
+	authCodeExpiry, err := config.ParseDuration(cfg.Expiry.AuthCodes, 5*time.Minute)
+	if err != nil {
+		fatal(logger, "invalid auth_codes duration", err)
+	}
+	deviceReqExpiry, err := config.ParseDuration(cfg.Expiry.DeviceRequests, 5*time.Minute)
+	if err != nil {
+		fatal(logger, "invalid device_requests duration", err)
+	}
+	devicePollInterval, err := config.ParseDuration(cfg.Expiry.DevicePollInterval, 5*time.Second)
+	if err != nil {
+		fatal(logger, "invalid device_poll_interval duration", err)
+	}
+	reuseWindow, err := config.ParseDuration(cfg.Expiry.RefreshTokenReuseWindow, 3*time.Second)
+	if err != nil {
+		fatal(logger, "invalid refresh_token_reuse_window duration", err)
+	}
+	refreshLife, err := config.ParseDuration(cfg.Expiry.RefreshTokenLifetime, 720*time.Hour)
+	if err != nil {
+		fatal(logger, "invalid refresh_token_lifetime duration", err)
+	}
+
+	authSvc, err := service.NewAuthService(ctx, service.Options{
+		Issuer:                   cfg.Issuer,
+		SkipApprovalScreen:       cfg.SkipApproval,
+		SigningKeysExpiry:        signingExpiry,
+		IDTokensValidFor:         idTokenExpiry,
+		AuthRequestsValidFor:     authReqExpiry,
+		AuthCodesValidFor:        authCodeExpiry,
+		DeviceRequestsValidFor:   deviceReqExpiry,
+		DevicePollInterval:       devicePollInterval,
+		RefreshTokenReuseWindow:  reuseWindow,
+		RefreshTokenAbsoluteLife: refreshLife,
+		Revocation:               revStore,
+		Logger:                   logger,
+	}, store, reg)
+	if err != nil {
+		fatal(logger, "failed to init auth service", err)
+	}
+	authSvc.StartBackgroundLoops(ctx, time.Minute)
+
+	adminSvc := service.NewAdminService(store, authSvc, "1.0.0-clean")
+
+	// 4. Public OIDC/OAuth2 HTTP Server + Developer Console (/console)
+	// Wrapped with Request-ID, structured access log & panic recovery.
+	oidcHandler := httpadapter.NewServer(authSvc, cfg.FrontendName)
+	consoleHandler := console.NewHandler(adminSvc, cfg.FrontendName, cfg.Issuer, cfg.AdminToken)
+
+	rootMux := http.NewServeMux()
+	rootMux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/console", http.StatusFound)
+	})
+	rootMux.Handle("/console", consoleHandler)
+	rootMux.Handle("/console/", consoleHandler)
+	rootMux.Handle("/", oidcHandler)
+
+	publicHandler := observability.HTTPMiddleware(logger, "oidc-http", rootMux)
+	publicSrv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           publicHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		logger.Info("public OIDC server started",
+			slog.String("addr", cfg.ListenAddr),
+			slog.String("issuer", cfg.Issuer),
+			slog.String("storage", cfg.Storage.Type),
+			slog.String("revocation", cfg.Revocation.Type),
+		)
+		if err := publicSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fatal(logger, "public http server error", err)
+		}
+	}()
+
+	// 5. Internal Admin Management API Server (optional).
+	var adminSrv *http.Server
+	if cfg.AdminListenAddr != "" {
+		adminHandler := observability.HTTPMiddleware(logger, "admin-api", adminadapter.NewServer(adminSvc, cfg.AdminToken))
+		adminSrv = &http.Server{
+			Addr:              cfg.AdminListenAddr,
+			Handler:           adminHandler,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			logger.Info("admin management API started", slog.String("addr", cfg.AdminListenAddr))
+			if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				fatal(logger, "admin http server error", err)
+			}
+		}()
+	}
+
+	<-ctx.Done()
+	logger.Info("shutdown signal received, draining connections...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = publicSrv.Shutdown(shutdownCtx)
+	if adminSrv != nil {
+		_ = adminSrv.Shutdown(shutdownCtx)
+	}
+	logger.Info("server stopped cleanly")
+}
+
+func initStorage(ctx context.Context, sc config.StorageConfig) (domain.Storage, func(), error) {
+	switch sc.Type {
+	case "", "memory":
+		return memory.New(), func() {}, nil
+	case "sqlite", "postgres", "mysql":
+		driver := sc.Driver
+		if driver == "" {
+			driver = sc.Type
+		}
+		db, err := sql.Open(driver, sc.DSN)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		st := sqlstore.New(db, sqlstore.Dialect(sc.Type))
+		if err := st.Migrate(ctx); err != nil {
+			_ = db.Close()
+			return nil, func() {}, err
+		}
+		return st, func() { _ = db.Close() }, nil
+	default:
+		return nil, func() {}, errors.New("unsupported storage type: " + sc.Type)
+	}
+}
+
+func initRevocation(ctx context.Context, logger *slog.Logger, rc config.RevocationConfig) (domain.RevocationStore, func(), error) {
+	switch rc.Type {
+	case "", "memory":
+		return memrevocation.New(nil), func() {}, nil
+	case "redis":
+		st, err := redisrevocation.New(ctx, rc.Redis)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		logger.Info("connected to Redis revocation store",
+			slog.String("addr", rc.Redis.Addr),
+			slog.String("key_prefix", rc.Redis.KeyPrefix),
+		)
+		return st, func() { _ = st.Close() }, nil
+	default:
+		return nil, func() {}, errors.New("unsupported revocation store type: " + rc.Type)
+	}
+}
