@@ -637,7 +637,8 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
       </div>
 
       <div class="stats">
-        <div class="stat"><div class="stat-label">Total Requests</div><div id="mTotalReq" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Total HTTP Requests</div><div id="mTotalReq" class="stat-val">0</div></div>
+        <div class="stat"><div class="stat-label">Total gRPC Calls</div><div id="mGRPCTotal" class="stat-val">0</div></div>
         <div class="stat"><div class="stat-label">P95 Latency</div><div id="mP95" class="stat-val">0 ms</div></div>
         <div class="stat"><div class="stat-label">In-Flight</div><div id="mInFlight" class="stat-val">0</div></div>
         <div class="stat"><div class="stat-label">Rate Limited (429)</div><div id="mRate429" class="stat-val">0</div></div>
@@ -664,6 +665,19 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
           <table>
             <thead><tr><th>Method</th><th>Route</th><th>Status</th><th>Requests</th><th style="width:30%">Share</th></tr></thead>
             <tbody id="monRoutesTable"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+          <h3 style="margin:0">gRPC RPC Telemetry (<code>/api.Aegis/*</code>)</h3>
+          <span id="monGRPCAvgBadge" class="pill">Avg gRPC latency: 0 ms</span>
+        </div>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>RPC Method</th><th>gRPC Status</th><th>Calls</th><th style="width:30%">Share</th></tr></thead>
+            <tbody id="monGRPCTable"></tbody>
           </table>
         </div>
       </div>
@@ -965,6 +979,7 @@ async function loadMonitoring() {
     document.getElementById("monUptimeBadge").textContent = "Uptime: " + formatUptime(m.uptime_seconds || 0);
 
     document.getElementById("mTotalReq").textContent = m.total_requests || 0;
+    document.getElementById("mGRPCTotal").textContent = m.grpc_total || 0;
     document.getElementById("mP95").textContent = (m.p95_latency_ms || 0).toFixed(1) + " ms";
     document.getElementById("mInFlight").textContent = m.in_flight || 0;
     document.getElementById("mRate429").textContent = m.rate_limited_429 || 0;
@@ -995,13 +1010,27 @@ async function loadMonitoring() {
     const totalR = Math.max(1, routes.reduce((acc, r) => acc + r.count, 0));
     document.getElementById("monRoutesTable").innerHTML = routes.map(r => {
       const pct = Math.round((r.count / totalR) * 100);
-      const pillCls = r.status === "2xx" ? "pill live" : (r.status === "5xx" ? "pill" : "pill");
+      const pillCls = r.status === "2xx" ? "pill live" : "pill";
       return '<tr><td><code>' + esc(r.method) + '</code></td><td><code>' + esc(r.path) + '</code></td>' +
         '<td><span class="' + pillCls + '">' + esc(r.status) + '</span></td>' +
         '<td><strong>' + r.count + '</strong></td>' +
         '<td><div style="height:8px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden">' +
         '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#6366f1,#10b981)"></div></div></td></tr>';
     }).join("") || '<tr><td colspan="5" style="color:var(--muted)">No traffic recorded yet</td></tr>';
+
+    document.getElementById("monGRPCAvgBadge").textContent = "Avg gRPC latency: " + (m.grpc_avg_latency_ms || 0).toFixed(2) + " ms";
+    const rpcs = m.grpc_rpcs || [];
+    const totalG = Math.max(1, rpcs.reduce((acc, g) => acc + g.count, 0));
+    document.getElementById("monGRPCTable").innerHTML = rpcs.map(g => {
+      const pct = Math.round((g.count / totalG) * 100);
+      const ok = g.code === "0";
+      const label = ok ? "0 (OK)" : ("Code " + g.code);
+      return '<tr><td><code>' + esc(g.method) + '</code></td>' +
+        '<td><span class="' + (ok ? "pill live" : "pill") + '">' + esc(label) + '</span></td>' +
+        '<td><strong>' + g.count + '</strong></td>' +
+        '<td><div style="height:8px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden">' +
+        '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#06b6d4,#6366f1)"></div></div></td></tr>';
+    }).join("") || '<tr><td colspan="4" style="color:var(--muted)">No gRPC calls recorded yet</td></tr>';
   } catch (e) { toast(e.message, true); }
 }
 

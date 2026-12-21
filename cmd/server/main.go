@@ -310,7 +310,9 @@ func main() {
 		if err != nil {
 			fatal(logger, "failed to configure gRPC TLS/mTLS", err)
 		}
-		grpcHandler := observability.HTTPMiddleware(logger, "grpc-api", grpcserver.NewServer(adminSvc))
+		grpcSvc := grpcserver.NewServer(adminSvc)
+		grpcSvc.SetMetrics(metrics)
+		grpcHandler := observability.HTTPMiddleware(logger, "grpc-api", grpcSvc)
 		grpcSrv = &http.Server{
 			Addr:              cfg.GRPC.Addr,
 			Handler:           grpcHandler,

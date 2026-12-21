@@ -50,6 +50,15 @@
       "title": "Heap Memory (MB)",
       "gridPos": { "x": 18, "y": 8, "w": 6, "h": 4 },
       "targets": [{ "expr": "sum(aegis_go_mem_alloc_bytes) / 1024 / 1024" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "gRPC Calls / sec (/api.Aegis/*)",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 7 },
+      "targets": [
+        { "expr": "sum by (method, code) (rate(aegis_grpc_requests_total[1m]))", "legendFormat": "{{method}} (code={{code}})" }
+      ]
     }
   ]
 }

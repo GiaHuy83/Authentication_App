@@ -20,22 +20,26 @@ type Metrics struct {
 	rateLimited atomic.Int64
 	shedLoaded  atomic.Int64
 
-	mu        sync.RWMutex
-	reqCounts map[string]int64 // key: method|path|status_class
-	latSum    float64
-	latCount  int64
-	buckets   []float64
-	bCounts   []int64
+	mu         sync.RWMutex
+	reqCounts  map[string]int64 // key: method|path|status_class
+	grpcCounts map[string]int64 // key: rpc_method|grpc_code
+	latSum     float64
+	latCount   int64
+	grpcLatSum float64
+	grpcTotal  int64
+	buckets    []float64
+	bCounts    []int64
 }
 
 // NewMetrics initializes a Prometheus metrics collector.
 func NewMetrics() *Metrics {
 	buckets := []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0}
 	return &Metrics{
-		startTime: time.Now(),
-		reqCounts: make(map[string]int64),
-		buckets:   buckets,
-		bCounts:   make([]int64, len(buckets)),
+		startTime:  time.Now(),
+		reqCounts:  make(map[string]int64),
+		grpcCounts: make(map[string]int64),
+		buckets:    buckets,
+		bCounts:    make([]int64, len(buckets)),
 	}
 }
 
@@ -61,6 +65,26 @@ func (m *Metrics) ObserveRequest(method, path string, status int, dur time.Durat
 		}
 	}
 	m.mu.Unlock()
+}
+
+// ObserveGRPC records a completed /api.Aegis/* gRPC call count, status code, and latency.
+func (m *Metrics) ObserveGRPC(method, grpcCode string, dur time.Duration) {
+	if grpcCode == "" {
+		grpcCode = "0"
+	}
+	key := method + "|" + grpcCode
+	m.mu.Lock()
+	m.grpcCounts[key]++
+	m.grpcTotal++
+	m.grpcLatSum += dur.Seconds()
+	m.mu.Unlock()
+}
+
+// GRPCMetric summarizes call volume for a single gRPC RPC method and status code.
+type GRPCMetric struct {
+	Method string `json:"method"`
+	Code   string `json:"code"`
+	Count  int64  `json:"count"`
 }
 
 // RouteMetric summarizes request volume for a single (method, path, status_class) tuple.
@@ -90,9 +114,12 @@ type MetricsSnapshot struct {
 	Goroutines     int             `json:"goroutines"`
 	HeapAllocMB    float64         `json:"heap_alloc_mb"`
 	SysMemMB       float64         `json:"sys_mem_mb"`
-	NumGC          uint32          `json:"num_gc"`
-	Routes         []RouteMetric   `json:"routes"`
-	LatencyBuckets []LatencyBucket `json:"latency_buckets"`
+	NumGC            uint32          `json:"num_gc"`
+	Routes           []RouteMetric   `json:"routes"`
+	LatencyBuckets   []LatencyBucket `json:"latency_buckets"`
+	GRPCTotal        int64           `json:"grpc_total"`
+	GRPCAvgLatencyMs float64         `json:"grpc_avg_latency_ms"`
+	GRPCRPCs         []GRPCMetric    `json:"grpc_rpcs"`
 }
 
 // Snapshot returns a real-time JSON snapshot of all Prometheus metrics for the owner dashboard.
@@ -141,23 +168,44 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 	if p95Ms == 0 && total > 0 {
 		p95Ms = m.buckets[len(m.buckets)-1] * 1000.0
 	}
+
+	grpcRPCs := make([]GRPCMetric, 0, len(m.grpcCounts))
+	for k, cnt := range m.grpcCounts {
+		parts := strings.Split(k, "|")
+		if len(parts) == 2 {
+			grpcRPCs = append(grpcRPCs, GRPCMetric{
+				Method: parts[0],
+				Code:   parts[1],
+				Count:  cnt,
+			})
+		}
+	}
+	sort.Slice(grpcRPCs, func(i, j int) bool { return grpcRPCs[i].Count > grpcRPCs[j].Count })
+	grpcAvgMs := 0.0
+	if m.grpcTotal > 0 {
+		grpcAvgMs = (m.grpcLatSum / float64(m.grpcTotal)) * 1000.0
+	}
+	grpcTotal := m.grpcTotal
 	m.mu.RUnlock()
 
 	return MetricsSnapshot{
-		TimestampUnix:  time.Now().Unix(),
-		UptimeSeconds:  time.Since(m.startTime).Seconds(),
-		TotalRequests:  total,
-		InFlight:       m.inFlight.Load(),
-		RateLimited429: m.rateLimited.Load(),
-		LoadShed503:    m.shedLoaded.Load(),
-		AvgLatencyMs:   avgMs,
-		P95LatencyMs:   p95Ms,
-		Goroutines:     runtime.NumGoroutine(),
-		HeapAllocMB:    float64(mem.Alloc) / (1024 * 1024),
-		SysMemMB:       float64(mem.Sys) / (1024 * 1024),
-		NumGC:          mem.NumGC,
-		Routes:         routes,
-		LatencyBuckets: buckets,
+		TimestampUnix:    time.Now().Unix(),
+		UptimeSeconds:    time.Since(m.startTime).Seconds(),
+		TotalRequests:    total,
+		InFlight:         m.inFlight.Load(),
+		RateLimited429:   m.rateLimited.Load(),
+		LoadShed503:      m.shedLoaded.Load(),
+		AvgLatencyMs:     avgMs,
+		P95LatencyMs:     p95Ms,
+		Goroutines:       runtime.NumGoroutine(),
+		HeapAllocMB:      float64(mem.Alloc) / (1024 * 1024),
+		SysMemMB:         float64(mem.Sys) / (1024 * 1024),
+		NumGC:            mem.NumGC,
+		Routes:           routes,
+		LatencyBuckets:   buckets,
+		GRPCTotal:        grpcTotal,
+		GRPCAvgLatencyMs: grpcAvgMs,
+		GRPCRPCs:         grpcRPCs,
 	}
 }
 
@@ -216,6 +264,24 @@ func (m *Metrics) Handler() http.Handler {
 		fmt.Fprintf(&b, "aegis_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", m.latCount)
 		fmt.Fprintf(&b, "aegis_http_request_duration_seconds_sum %.6f\n", m.latSum)
 		fmt.Fprintf(&b, "aegis_http_request_duration_seconds_count %d\n", m.latCount)
+
+		gKeys := make([]string, 0, len(m.grpcCounts))
+		for k := range m.grpcCounts {
+			gKeys = append(gKeys, k)
+		}
+		sort.Strings(gKeys)
+		b.WriteString("# HELP aegis_grpc_requests_total Total gRPC requests by method and grpc status code.\n")
+		b.WriteString("# TYPE aegis_grpc_requests_total counter\n")
+		for _, k := range gKeys {
+			parts := strings.Split(k, "|")
+			fmt.Fprintf(&b, "aegis_grpc_requests_total{method=%q,code=%q} %d\n", parts[0], parts[1], m.grpcCounts[k])
+		}
+		b.WriteString("# HELP aegis_grpc_request_duration_seconds_sum Total gRPC request duration in seconds.\n")
+		b.WriteString("# TYPE aegis_grpc_request_duration_seconds_sum counter\n")
+		fmt.Fprintf(&b, "aegis_grpc_request_duration_seconds_sum %.6f\n", m.grpcLatSum)
+		b.WriteString("# HELP aegis_grpc_request_duration_seconds_count Total gRPC requests observed.\n")
+		b.WriteString("# TYPE aegis_grpc_request_duration_seconds_count counter\n")
+		fmt.Fprintf(&b, "aegis_grpc_request_duration_seconds_count %d\n", m.grpcTotal)
 		m.mu.RUnlock()
 
 		_, _ = w.Write([]byte(b.String()))

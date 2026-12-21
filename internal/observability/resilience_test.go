@@ -54,7 +54,10 @@ func TestResilienceRateLimitAndPrometheusMetrics(t *testing.T) {
 		t.Fatalf("expected /healthz/ready to bypass rate limiter, got %d", recProbe.Code)
 	}
 
-	// Verify Prometheus /metrics exposition format.
+	// Record gRPC RPC calls and verify Prometheus /metrics + Snapshot output.
+	metrics.ObserveGRPC("/api.Aegis/VerifyToken", "0", 4*time.Millisecond)
+	metrics.ObserveGRPC("/api.Aegis/IntrospectToken", "0", 6*time.Millisecond)
+
 	mRec := httptest.NewRecorder()
 	metrics.Handler().ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := mRec.Body.String()
@@ -63,9 +66,16 @@ func TestResilienceRateLimitAndPrometheusMetrics(t *testing.T) {
 		"aegis_http_request_duration_seconds_bucket",
 		"aegis_rate_limited_total 1",
 		"aegis_go_goroutines",
+		`aegis_grpc_requests_total{method="/api.Aegis/VerifyToken",code="0"} 1`,
+		`aegis_grpc_requests_total{method="/api.Aegis/IntrospectToken",code="0"} 1`,
+		"aegis_grpc_request_duration_seconds_count 2",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected metric %q in /metrics output:\n%s", want, body)
 		}
+	}
+	snap := metrics.Snapshot()
+	if snap.GRPCTotal != 2 || len(snap.GRPCRPCs) != 2 {
+		t.Fatalf("expected 2 gRPC calls in Snapshot, got %+v", snap)
 	}
 }

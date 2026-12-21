@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"dex-auth/internal/domain"
+	"dex-auth/internal/observability"
 	"dex-auth/internal/service"
 )
 
@@ -39,8 +41,9 @@ const (
 // Server implements the /api.Aegis/* gRPC Management & Runtime Auth API over HTTP/2
 // with standard 5-byte gRPC length-prefixed framing (application/grpc+json) and mTLS support.
 type Server struct {
-	svc *service.AdminService
-	mux *http.ServeMux
+	svc     *service.AdminService
+	mux     *http.ServeMux
+	metrics *observability.Metrics
 }
 
 // NewServer creates a gRPC-framed Management API handler matching api/v2/api.proto.
@@ -53,8 +56,21 @@ func NewServer(svc *service.AdminService) *Server {
 	return s
 }
 
+// SetMetrics attaches the shared Prometheus metrics collector to record per-RPC counters & latency.
+func (s *Server) SetMetrics(m *observability.Metrics) {
+	s.metrics = m
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	s.mux.ServeHTTP(w, r)
+	if s.metrics != nil {
+		code := w.Header().Get("Grpc-Status")
+		if code == "" {
+			code = grpcCodeOK
+		}
+		s.metrics.ObserveGRPC(r.URL.Path, code, time.Since(start))
+	}
 }
 
 // BuildTLSConfig constructs a TLS or mutual-TLS (mTLS) configuration for the gRPC server.
