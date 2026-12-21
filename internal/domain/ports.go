@@ -129,4 +129,8 @@ type OrgStore interface {
 	AddOrgMember(ctx context.Context, m OrgMember) error
 	ListOrgMembers(ctx context.Context, orgID string) ([]OrgMember, error)
 	RemoveOrgMember(ctx context.Context, orgID, developerID string) error
+	IsOrgMember(ctx context.Context, orgID, developerID string) (bool, string, error)
+
+	GetOrgConfig(ctx context.Context, orgID string) (OrgConfig, error)
+	UpsertOrgConfig(ctx context.Context, cfg OrgConfig) error
 }

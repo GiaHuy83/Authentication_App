@@ -131,3 +131,36 @@ func (s *Store) RemoveOrgMember(_ context.Context, orgID, developerID string) er
 	delete(s.orgMembers[orgID], developerID)
 	return nil
 }
+
+func (s *Store) IsOrgMember(_ context.Context, orgID, developerID string) (bool, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.orgMembers[orgID] == nil {
+		return false, "", nil
+	}
+	m, ok := s.orgMembers[orgID][developerID]
+	if !ok {
+		return false, "", nil
+	}
+	return true, m.Role, nil
+}
+
+func (s *Store) GetOrgConfig(_ context.Context, orgID string) (domain.OrgConfig, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cfg, ok := s.orgConfigs[orgID]
+	if !ok {
+		return domain.OrgConfig{}, domain.ErrNotFound
+	}
+	return cfg, nil
+}
+
+func (s *Store) UpsertOrgConfig(_ context.Context, cfg domain.OrgConfig) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cfg.UpdatedAt.IsZero() {
+		cfg.UpdatedAt = time.Now().UTC()
+	}
+	s.orgConfigs[cfg.OrgID] = cfg
+	return nil
+}

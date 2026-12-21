@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -166,4 +167,63 @@ func (s *Store) RemoveOrgMember(ctx context.Context, orgID, developerID string) 
 		`DELETE FROM org_members WHERE org_id = ? AND developer_id = ?`,
 	), orgID, developerID)
 	return checkAffected(res, err)
+}
+
+func (s *Store) IsOrgMember(ctx context.Context, orgID, developerID string) (bool, string, error) {
+	var role string
+	err := s.db.QueryRowContext(ctx, s.rebind(
+		`SELECT role FROM org_members WHERE org_id = ? AND developer_id = ?`,
+	), orgID, developerID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	return true, role, nil
+}
+
+func (s *Store) GetOrgConfig(ctx context.Context, orgID string) (domain.OrgConfig, error) {
+	var cfg domain.OrgConfig
+	var originsJSON string
+	var updatedUnix int64
+	err := s.db.QueryRowContext(ctx, s.rebind(
+		`SELECT org_id, frontend_name, logo_url, skip_approval_screen, id_token_ttl_seconds, refresh_token_ttl_seconds, allowed_origins, updated_at FROM org_configs WHERE org_id = ?`,
+	), orgID).Scan(&cfg.OrgID, &cfg.FrontendName, &cfg.LogoURL, &cfg.SkipApprovalScreen, &cfg.IDTokenTTLSeconds, &cfg.RefreshTokenTTLSeconds, &originsJSON, &updatedUnix)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.OrgConfig{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.OrgConfig{}, err
+	}
+	_ = json.Unmarshal([]byte(originsJSON), &cfg.AllowedOrigins)
+	cfg.UpdatedAt = time.Unix(updatedUnix, 0).UTC()
+	return cfg, nil
+}
+
+func (s *Store) UpsertOrgConfig(ctx context.Context, cfg domain.OrgConfig) error {
+	if cfg.UpdatedAt.IsZero() {
+		cfg.UpdatedAt = time.Now().UTC()
+	}
+	origins, _ := json.Marshal(cfg.AllowedOrigins)
+	if s.dialect == DialectPostgres {
+		_, err := s.db.ExecContext(ctx, s.rebind(
+			`INSERT INTO org_configs (org_id, frontend_name, logo_url, skip_approval_screen, id_token_ttl_seconds, refresh_token_ttl_seconds, allowed_origins, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (org_id) DO UPDATE SET
+			   frontend_name = EXCLUDED.frontend_name,
+			   logo_url = EXCLUDED.logo_url,
+			   skip_approval_screen = EXCLUDED.skip_approval_screen,
+			   id_token_ttl_seconds = EXCLUDED.id_token_ttl_seconds,
+			   refresh_token_ttl_seconds = EXCLUDED.refresh_token_ttl_seconds,
+			   allowed_origins = EXCLUDED.allowed_origins,
+			   updated_at = EXCLUDED.updated_at`,
+		), cfg.OrgID, cfg.FrontendName, cfg.LogoURL, cfg.SkipApprovalScreen, cfg.IDTokenTTLSeconds, cfg.RefreshTokenTTLSeconds, string(origins), cfg.UpdatedAt.Unix())
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, s.rebind(
+		`INSERT OR REPLACE INTO org_configs (org_id, frontend_name, logo_url, skip_approval_screen, id_token_ttl_seconds, refresh_token_ttl_seconds, allowed_origins, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+	), cfg.OrgID, cfg.FrontendName, cfg.LogoURL, cfg.SkipApprovalScreen, cfg.IDTokenTTLSeconds, cfg.RefreshTokenTTLSeconds, string(origins), cfg.UpdatedAt.Unix())
+	return err
 }

@@ -351,6 +351,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <h1>{{.IssuerName}} <span class="pill">Identity Console</span></h1>
   </div>
   <div class="row">
+    <select id="orgSwitcher" style="display:none;width:auto;padding:0.35rem 0.65rem;font-size:0.8rem" onchange="onSwitchOrg()"></select>
     <span id="authStatus" class="pill">Locked</span>
     <button id="lockBtn" class="btn secondary sm" style="display:none" onclick="lockConsole()">Lock</button>
   </div>
@@ -437,6 +438,33 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
               <tbody id="orgsTable"></tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <div id="orgConfigCard" class="card" style="display:none">
+        <h3>Organization Auth Config (<span id="cfgOrgTitle"></span>)</h3>
+        <p style="color:var(--muted);font-size:0.84rem;margin-top:0">Saved per-organization in Supabase <code>org_configs</code> table &mdash; completely isolated from other developers.</p>
+        <div class="grid">
+          <div>
+            <label>Brand / Frontend Name</label>
+            <input id="cfgFrontendName" placeholder="Acme Auth">
+            <label>Logo URL (optional)</label>
+            <input id="cfgLogoURL" placeholder="https://example.com/logo.png">
+            <label class="row" style="margin-top:0.85rem;cursor:pointer">
+              <input id="cfgSkipApproval" type="checkbox" style="width:auto"> Skip OAuth2 Consent / Approval Screen
+            </label>
+          </div>
+          <div>
+            <label>ID Token TTL (seconds)</label>
+            <input id="cfgIDTTL" type="number" value="86400">
+            <label>Refresh Token TTL (seconds)</label>
+            <input id="cfgRefreshTTL" type="number" value="2592000">
+            <label>Allowed CORS Origins (one per line)</label>
+            <textarea id="cfgOrigins" placeholder="https://app.example.com"></textarea>
+          </div>
+        </div>
+        <div style="margin-top:1rem">
+          <button class="btn" onclick="saveOrgConfig()">Save Organization Config</button>
         </div>
       </div>
 
@@ -644,6 +672,7 @@ function toast(msg, isErr) {
 async function api(path, opts = {}) {
   const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
   if (adminToken) headers["Authorization"] = "Bearer " + adminToken;
+  if (activeOrgID) headers["X-Org-ID"] = activeOrgID;
   const res = await fetch("/console/api" + path, Object.assign({}, opts, { headers }));
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
@@ -754,13 +783,37 @@ async function loadOrgs() {
   try {
     const data = await api("/orgs");
     const list = data.organizations || [];
+    const switcher = document.getElementById("orgSwitcher");
+    if (list.length) {
+      switcher.style.display = "inline-block";
+      switcher.innerHTML = list.map(o => '<option value="' + esc(o.id) + '">' + esc(o.name) + '</option>').join("");
+      if (!activeOrgID || !list.some(o => o.id === activeOrgID)) {
+        activeOrgID = list[0].id;
+      }
+      switcher.value = activeOrgID;
+    } else {
+      switcher.style.display = "none";
+    }
     const rows = list.map(o =>
       '<tr><td><strong>' + esc(o.name) + '</strong></td><td><code>' + esc(o.slug) + '</code></td>' +
-      '<td><button class="btn secondary sm" onclick="selectOrg(\'' + esc(o.id) + '\', \'' + esc(o.name) + '\')">Members</button></td></tr>'
+      '<td><button class="btn secondary sm" onclick="selectOrg(\'' + esc(o.id) + '\', \'' + esc(o.name) + '\')">Manage</button></td></tr>'
     ).join("");
     document.getElementById("orgsTable").innerHTML = rows || '<tr><td colspan="3" style="color:var(--muted)">No organizations yet</td></tr>';
-    if (list.length && !activeOrgID) selectOrg(list[0].id, list[0].name);
+    if (list.length) {
+      const cur = list.find(o => o.id === activeOrgID) || list[0];
+      selectOrg(cur.id, cur.name);
+    }
   } catch (e) { toast(e.message, true); }
+}
+
+function onSwitchOrg() {
+  const sw = document.getElementById("orgSwitcher");
+  activeOrgID = sw.value;
+  const name = sw.options[sw.selectedIndex] ? sw.options[sw.selectedIndex].text : activeOrgID;
+  selectOrg(activeOrgID, name);
+  loadClients();
+  loadUsers();
+  toast("Switched workspace to " + name, false);
 }
 
 async function createOrg() {
@@ -782,8 +835,13 @@ async function createOrg() {
 
 async function selectOrg(id, name) {
   activeOrgID = id;
+  const sw = document.getElementById("orgSwitcher");
+  if (sw && sw.value !== id) sw.value = id;
   document.getElementById("activeOrgTitle").textContent = name;
+  document.getElementById("cfgOrgTitle").textContent = name;
   document.getElementById("orgMembersCard").style.display = "block";
+  document.getElementById("orgConfigCard").style.display = "block";
+  loadOrgConfig(id);
   try {
     const data = await api("/orgs/" + encodeURIComponent(id) + "/members");
     const rows = (data.members || []).map(m =>
@@ -791,6 +849,37 @@ async function selectOrg(id, name) {
       '<td><button class="btn danger sm" onclick="removeMember(\'' + esc(m.developer_id) + '\')">Remove</button></td></tr>'
     ).join("");
     document.getElementById("membersTable").innerHTML = rows || '<tr><td colspan="4" style="color:var(--muted)">No members</td></tr>';
+  } catch (e) { toast(e.message, true); }
+}
+
+async function loadOrgConfig(orgID) {
+  try {
+    const cfg = await api("/orgs/" + encodeURIComponent(orgID) + "/config");
+    document.getElementById("cfgFrontendName").value = cfg.frontend_name || "";
+    document.getElementById("cfgLogoURL").value = cfg.logo_url || "";
+    document.getElementById("cfgSkipApproval").checked = !!cfg.skip_approval_screen;
+    document.getElementById("cfgIDTTL").value = cfg.id_token_ttl_seconds || 86400;
+    document.getElementById("cfgRefreshTTL").value = cfg.refresh_token_ttl_seconds || 2592000;
+    document.getElementById("cfgOrigins").value = (cfg.allowed_origins || []).join("\n");
+  } catch (e) { toast(e.message, true); }
+}
+
+async function saveOrgConfig() {
+  if (!activeOrgID) return;
+  const origins = document.getElementById("cfgOrigins").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  try {
+    await api("/orgs/" + encodeURIComponent(activeOrgID) + "/config", {
+      method: "PUT",
+      body: JSON.stringify({
+        frontend_name: document.getElementById("cfgFrontendName").value.trim(),
+        logo_url: document.getElementById("cfgLogoURL").value.trim(),
+        skip_approval_screen: document.getElementById("cfgSkipApproval").checked,
+        id_token_ttl_seconds: parseInt(document.getElementById("cfgIDTTL").value || "86400", 10),
+        refresh_token_ttl_seconds: parseInt(document.getElementById("cfgRefreshTTL").value || "2592000", 10),
+        allowed_origins: origins
+      })
+    });
+    toast("Organization config saved to Supabase!", false);
   } catch (e) { toast(e.message, true); }
 }
 

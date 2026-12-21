@@ -23,6 +23,7 @@ type Handler struct {
 	issuerURL  string
 	adminToken string
 	authSvc    *service.AuthService
+	adminSvc   *service.AdminService
 	orgSvc     *service.OrgService
 	adminAPI   http.Handler
 	mux        *http.ServeMux
@@ -39,6 +40,7 @@ func NewHandler(authSvc *service.AuthService, adminSvc *service.AdminService, or
 		issuerURL:  strings.TrimRight(issuerURL, "/"),
 		adminToken: adminToken,
 		authSvc:    authSvc,
+		adminSvc:   adminSvc,
 		orgSvc:     orgSvc,
 		adminAPI:   adminadapter.NewServer(adminSvc, adminToken),
 		mux:        http.NewServeMux(),
@@ -56,15 +58,24 @@ func (h *Handler) routes() {
 	h.mux.HandleFunc("GET /console/callback", h.handlePlaygroundCallback)
 	h.mux.HandleFunc("GET /console/providers", h.handleProviders)
 
-	// Developer Profile & Organization Management endpoints (authenticated via OIDC JWT or Admin Token).
+	// Developer Profile, Organization Management & Per-Org Config endpoints.
 	h.mux.Handle("GET /console/api/me", h.requireAuth(http.HandlerFunc(h.handleMe)))
 	h.mux.Handle("GET /console/api/orgs", h.requireAuth(http.HandlerFunc(h.handleListOrgs)))
 	h.mux.Handle("POST /console/api/orgs", h.requireAuth(http.HandlerFunc(h.handleCreateOrg)))
 	h.mux.Handle("GET /console/api/orgs/{id}/members", h.requireAuth(http.HandlerFunc(h.handleListMembers)))
 	h.mux.Handle("POST /console/api/orgs/{id}/members", h.requireAuth(http.HandlerFunc(h.handleAddMember)))
 	h.mux.Handle("DELETE /console/api/orgs/{id}/members/{dev_id}", h.requireAuth(http.HandlerFunc(h.handleRemoveMember)))
+	h.mux.Handle("GET /console/api/orgs/{id}/config", h.requireAuth(http.HandlerFunc(h.handleGetOrgConfig)))
+	h.mux.Handle("PUT /console/api/orgs/{id}/config", h.requireAuth(http.HandlerFunc(h.handleSaveOrgConfig)))
 
-	// Proxy remaining /console/api/... -> /api/v2/... (clients, connectors, passwords, sessions).
+	// Tenant-isolated Clients & Local Users endpoints (scoped by X-Org-ID).
+	h.mux.Handle("GET /console/api/clients", h.requireAuth(http.HandlerFunc(h.handleIsolatedListClients)))
+	h.mux.Handle("POST /console/api/clients", h.requireAuth(http.HandlerFunc(h.handleIsolatedCreateClient)))
+	h.mux.Handle("DELETE /console/api/clients/{id}", h.requireAuth(http.HandlerFunc(h.handleIsolatedDeleteClient)))
+	h.mux.Handle("GET /console/api/passwords", h.requireAuth(http.HandlerFunc(h.handleIsolatedListPasswords)))
+	h.mux.Handle("POST /console/api/passwords", h.requireAuth(http.HandlerFunc(h.handleIsolatedCreatePassword)))
+
+	// Proxy remaining /console/api/... -> /api/v2/... (connectors, sessions, version, discovery).
 	h.mux.Handle("/console/api/", h.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/api/v2/" + strings.TrimPrefix(r.URL.Path, "/console/api/")
@@ -233,6 +244,192 @@ func (h *Handler) handleRemoveMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// resolveActiveOrg verifies that the authenticated developer is a member of the requested X-Org-ID.
+// Root admin_token bypasses tenant filtering (returns "" = global view unless X-Org-ID is specified).
+func (h *Handler) resolveActiveOrg(r *http.Request) (string, bool, error) {
+	dev := developerFromCtx(r.Context())
+	reqOrg := strings.TrimSpace(r.Header.Get("X-Org-ID"))
+	if dev.Provider == "admin_token" {
+		return reqOrg, true, nil
+	}
+	if h.orgSvc == nil {
+		return "", false, nil
+	}
+	if reqOrg != "" {
+		ok, _, err := h.orgSvc.VerifyMembership(r.Context(), reqOrg, dev.ID)
+		if err != nil {
+			return "", false, err
+		}
+		if !ok {
+			return "", false, errors.New("forbidden: developer is not a member of organization " + reqOrg)
+		}
+		return reqOrg, false, nil
+	}
+	orgs, err := h.orgSvc.ListOrganizations(r.Context(), dev.ID)
+	if err != nil || len(orgs) == 0 {
+		return "", false, err
+	}
+	return orgs[0].ID, false, nil
+}
+
+func (h *Handler) handleGetOrgConfig(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("id")
+	dev := developerFromCtx(r.Context())
+	if dev.Provider != "admin_token" && h.orgSvc != nil {
+		if ok, _, _ := h.orgSvc.VerifyMembership(r.Context(), orgID, dev.ID); !ok {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+	}
+	cfg, err := h.orgSvc.GetOrgConfig(r.Context(), orgID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (h *Handler) handleSaveOrgConfig(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("id")
+	dev := developerFromCtx(r.Context())
+	if dev.Provider != "admin_token" && h.orgSvc != nil {
+		if ok, _, _ := h.orgSvc.VerifyMembership(r.Context(), orgID, dev.ID); !ok {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+	}
+	var cfg domain.OrgConfig
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	cfg.OrgID = orgID
+	saved, err := h.orgSvc.SaveOrgConfig(r.Context(), cfg)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (h *Handler) handleIsolatedListClients(w http.ResponseWriter, r *http.Request) {
+	orgID, isRoot, err := h.resolveActiveOrg(r)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	all, err := h.adminSvc.ListClients(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if isRoot && orgID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"clients": all})
+		return
+	}
+	filtered := make([]domain.Client, 0)
+	for _, c := range all {
+		if c.OrgID == orgID {
+			filtered = append(filtered, c)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clients": filtered})
+}
+
+func (h *Handler) handleIsolatedCreateClient(w http.ResponseWriter, r *http.Request) {
+	orgID, _, err := h.resolveActiveOrg(r)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	var in domain.Client
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	in.OrgID = orgID
+	created, err := h.adminSvc.CreateClient(r.Context(), in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (h *Handler) handleIsolatedDeleteClient(w http.ResponseWriter, r *http.Request) {
+	orgID, isRoot, err := h.resolveActiveOrg(r)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	id := r.PathValue("id")
+	if !isRoot {
+		existing, err := h.adminSvc.GetClient(r.Context(), id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if existing.OrgID != orgID {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cannot delete client owned by another organization"})
+			return
+		}
+	}
+	if err := h.adminSvc.DeleteClient(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleIsolatedListPasswords(w http.ResponseWriter, r *http.Request) {
+	orgID, isRoot, err := h.resolveActiveOrg(r)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	all, err := h.adminSvc.ListPasswords(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if isRoot && orgID == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"passwords": all})
+		return
+	}
+	filtered := make([]domain.Password, 0)
+	for _, p := range all {
+		if p.OrgID == orgID {
+			filtered = append(filtered, p)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"passwords": filtered})
+}
+
+func (h *Handler) handleIsolatedCreatePassword(w http.ResponseWriter, r *http.Request) {
+	orgID, _, err := h.resolveActiveOrg(r)
+	if err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	var in struct {
+		Email    string `json:"email"`
+		Username string `json:"username"`
+		UserID   string `json:"user_id"`
+		Password string `json:"password"`
+		Hash     string `json:"hash"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	pw, err := h.adminSvc.CreatePasswordForOrg(r.Context(), orgID, in.Email, in.Username, in.UserID, in.Password, in.Hash)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, pw)
 }
 
 func (h *Handler) handleConsolePage(w http.ResponseWriter, _ *http.Request) {

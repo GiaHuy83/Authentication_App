@@ -63,6 +63,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS clients (
 			id TEXT PRIMARY KEY,
+			org_id TEXT NOT NULL DEFAULT '',
 			secret TEXT NOT NULL,
 			redirect_uris TEXT NOT NULL,
 			trusted_peers TEXT NOT NULL,
@@ -107,12 +108,14 @@ func (s *Store) Migrate(ctx context.Context) error {
 		)`,
 		`CREATE TABLE IF NOT EXISTS passwords (
 			email TEXT PRIMARY KEY,
+			org_id TEXT NOT NULL DEFAULT '',
 			hash TEXT NOT NULL,
 			username TEXT NOT NULL,
 			user_id TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS connectors (
 			id TEXT PRIMARY KEY,
+			org_id TEXT NOT NULL DEFAULT '',
 			type TEXT NOT NULL,
 			name TEXT NOT NULL,
 			config TEXT NOT NULL
@@ -142,10 +145,35 @@ func (s *Store) Migrate(ctx context.Context) error {
 			joined_at BIGINT NOT NULL,
 			PRIMARY KEY (org_id, developer_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS org_configs (
+			org_id TEXT PRIMARY KEY,
+			frontend_name TEXT NOT NULL DEFAULT 'Aegis Auth',
+			logo_url TEXT NOT NULL DEFAULT '',
+			skip_approval_screen BOOLEAN NOT NULL DEFAULT FALSE,
+			id_token_ttl_seconds BIGINT NOT NULL DEFAULT 86400,
+			refresh_token_ttl_seconds BIGINT NOT NULL DEFAULT 2592000,
+			allowed_origins TEXT NOT NULL DEFAULT '[]',
+			updated_at BIGINT NOT NULL
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	// Idempotent column upgrades for existing PostgreSQL deployments.
+	if s.dialect == DialectPostgres {
+		upgrades := []string{
+			`ALTER TABLE clients ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE passwords ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE connectors ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT ''`,
+			`CREATE INDEX IF NOT EXISTS idx_clients_org ON clients(org_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_passwords_org ON passwords(org_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_connectors_org ON connectors(org_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_org_members_dev ON org_members(developer_id)`,
+		}
+		for _, u := range upgrades {
+			_, _ = s.db.ExecContext(ctx, u)
 		}
 	}
 	return nil
@@ -160,8 +188,8 @@ func (s *Store) CreateClient(ctx context.Context, c domain.Client) error {
 	as, _ := json.Marshal(c.AllowedScopes)
 	perms, _ := json.Marshal(c.Permissions)
 	_, err := s.db.ExecContext(ctx, s.rebind(
-		`INSERT INTO clients (id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-	), c.ID, c.Secret, string(ru), string(tp), c.Public, c.Name, c.LogoURL, string(agt), string(as), string(perms))
+		`INSERT INTO clients (id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	), c.ID, c.OrgID, c.Secret, string(ru), string(tp), c.Public, c.Name, c.LogoURL, string(agt), string(as), string(perms))
 	return mapExecErr(err)
 }
 
@@ -169,8 +197,8 @@ func (s *Store) GetClient(ctx context.Context, id string) (domain.Client, error)
 	var c domain.Client
 	var ru, tp, agt, as, perms string
 	err := s.db.QueryRowContext(ctx, s.rebind(
-		`SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
-	), id).Scan(&c.ID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL, &agt, &as, &perms)
+		`SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
+	), id).Scan(&c.ID, &c.OrgID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL, &agt, &as, &perms)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Client{}, domain.ErrNotFound
 	}
@@ -190,8 +218,8 @@ func (s *Store) UpdateClient(ctx context.Context, id string, updater func(c doma
 		var old domain.Client
 		var ru, tp, agt, as, perms string
 		err := tx.QueryRowContext(ctx, s.rebind(
-			`SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
-		), id).Scan(&old.ID, &old.Secret, &ru, &tp, &old.Public, &old.Name, &old.LogoURL, &agt, &as, &perms)
+			`SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
+		), id).Scan(&old.ID, &old.OrgID, &old.Secret, &ru, &tp, &old.Public, &old.Name, &old.LogoURL, &agt, &as, &perms)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
@@ -214,14 +242,14 @@ func (s *Store) UpdateClient(ctx context.Context, id string, updater func(c doma
 		newAS, _ := json.Marshal(updated.AllowedScopes)
 		newPerms, _ := json.Marshal(updated.Permissions)
 		_, err = tx.ExecContext(ctx, s.rebind(
-			`UPDATE clients SET secret=?, redirect_uris=?, trusted_peers=?, public=?, name=?, logo_url=?, allowed_grant_types=?, allowed_scopes=?, permissions=? WHERE id=?`,
-		), updated.Secret, string(newRU), string(newTP), updated.Public, updated.Name, updated.LogoURL, string(newAGT), string(newAS), string(newPerms), id)
+			`UPDATE clients SET org_id=?, secret=?, redirect_uris=?, trusted_peers=?, public=?, name=?, logo_url=?, allowed_grant_types=?, allowed_scopes=?, permissions=? WHERE id=?`,
+		), updated.OrgID, updated.Secret, string(newRU), string(newTP), updated.Public, updated.Name, updated.LogoURL, string(newAGT), string(newAS), string(newPerms), id)
 		return err
 	})
 }
 
 func (s *Store) ListClients(ctx context.Context) ([]domain.Client, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, org_id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients`)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +259,7 @@ func (s *Store) ListClients(ctx context.Context) ([]domain.Client, error) {
 	for rows.Next() {
 		var c domain.Client
 		var ru, tp, agt, as, perms string
-		if err := rows.Scan(&c.ID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL, &agt, &as, &perms); err != nil {
+		if err := rows.Scan(&c.ID, &c.OrgID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL, &agt, &as, &perms); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ru), &c.RedirectURIs)
@@ -701,8 +729,8 @@ func (s *Store) UpdateKeys(ctx context.Context, updater func(old domain.SigningK
 func (s *Store) CreatePassword(ctx context.Context, p domain.Password) error {
 	email := strings.ToLower(strings.TrimSpace(p.Email))
 	_, err := s.db.ExecContext(ctx, s.rebind(
-		`INSERT INTO passwords (email, hash, username, user_id) VALUES (?, ?, ?, ?)`,
-	), email, p.Hash, p.Username, p.UserID)
+		`INSERT INTO passwords (email, org_id, hash, username, user_id) VALUES (?, ?, ?, ?, ?)`,
+	), email, p.OrgID, p.Hash, p.Username, p.UserID)
 	return mapExecErr(err)
 }
 
@@ -711,8 +739,8 @@ func (s *Store) UpdatePassword(ctx context.Context, email string, updater func(p
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		var old domain.Password
 		err := tx.QueryRowContext(ctx, s.rebind(
-			`SELECT email, hash, username, user_id FROM passwords WHERE email = ?`,
-		), key).Scan(&old.Email, &old.Hash, &old.Username, &old.UserID)
+			`SELECT email, org_id, hash, username, user_id FROM passwords WHERE email = ?`,
+		), key).Scan(&old.Email, &old.OrgID, &old.Hash, &old.Username, &old.UserID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
@@ -724,8 +752,8 @@ func (s *Store) UpdatePassword(ctx context.Context, email string, updater func(p
 			return err
 		}
 		_, err = tx.ExecContext(ctx, s.rebind(
-			`UPDATE passwords SET hash=?, username=?, user_id=? WHERE email=?`,
-		), updated.Hash, updated.Username, updated.UserID, key)
+			`UPDATE passwords SET org_id=?, hash=?, username=?, user_id=? WHERE email=?`,
+		), updated.OrgID, updated.Hash, updated.Username, updated.UserID, key)
 		return err
 	})
 }
@@ -734,8 +762,8 @@ func (s *Store) GetPassword(ctx context.Context, email string) (domain.Password,
 	key := strings.ToLower(strings.TrimSpace(email))
 	var p domain.Password
 	err := s.db.QueryRowContext(ctx, s.rebind(
-		`SELECT email, hash, username, user_id FROM passwords WHERE email = ?`,
-	), key).Scan(&p.Email, &p.Hash, &p.Username, &p.UserID)
+		`SELECT email, org_id, hash, username, user_id FROM passwords WHERE email = ?`,
+	), key).Scan(&p.Email, &p.OrgID, &p.Hash, &p.Username, &p.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Password{}, domain.ErrNotFound
 	}
@@ -743,7 +771,7 @@ func (s *Store) GetPassword(ctx context.Context, email string) (domain.Password,
 }
 
 func (s *Store) ListPasswords(ctx context.Context) ([]domain.Password, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT email, hash, username, user_id FROM passwords`)
+	rows, err := s.db.QueryContext(ctx, `SELECT email, org_id, hash, username, user_id FROM passwords`)
 	if err != nil {
 		return nil, err
 	}
@@ -751,7 +779,7 @@ func (s *Store) ListPasswords(ctx context.Context) ([]domain.Password, error) {
 	var out []domain.Password
 	for rows.Next() {
 		var p domain.Password
-		if err := rows.Scan(&p.Email, &p.Hash, &p.Username, &p.UserID); err != nil {
+		if err := rows.Scan(&p.Email, &p.OrgID, &p.Hash, &p.Username, &p.UserID); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -769,8 +797,8 @@ func (s *Store) DeletePassword(ctx context.Context, email string) error {
 
 func (s *Store) CreateConnector(ctx context.Context, c domain.ConnectorRecord) error {
 	_, err := s.db.ExecContext(ctx, s.rebind(
-		`INSERT INTO connectors (id, type, name, config) VALUES (?, ?, ?, ?)`,
-	), c.ID, c.Type, c.Name, string(c.Config))
+		`INSERT INTO connectors (id, org_id, type, name, config) VALUES (?, ?, ?, ?, ?)`,
+	), c.ID, c.OrgID, c.Type, c.Name, string(c.Config))
 	return mapExecErr(err)
 }
 
@@ -778,8 +806,8 @@ func (s *Store) GetConnector(ctx context.Context, id string) (domain.ConnectorRe
 	var c domain.ConnectorRecord
 	var cfg string
 	err := s.db.QueryRowContext(ctx, s.rebind(
-		`SELECT id, type, name, config FROM connectors WHERE id = ?`,
-	), id).Scan(&c.ID, &c.Type, &c.Name, &cfg)
+		`SELECT id, org_id, type, name, config FROM connectors WHERE id = ?`,
+	), id).Scan(&c.ID, &c.OrgID, &c.Type, &c.Name, &cfg)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ConnectorRecord{}, domain.ErrNotFound
 	}
@@ -788,7 +816,7 @@ func (s *Store) GetConnector(ctx context.Context, id string) (domain.ConnectorRe
 }
 
 func (s *Store) ListConnectors(ctx context.Context) ([]domain.ConnectorRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, type, name, config FROM connectors`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, org_id, type, name, config FROM connectors`)
 	if err != nil {
 		return nil, err
 	}
@@ -797,7 +825,7 @@ func (s *Store) ListConnectors(ctx context.Context) ([]domain.ConnectorRecord, e
 	for rows.Next() {
 		var c domain.ConnectorRecord
 		var cfg string
-		if err := rows.Scan(&c.ID, &c.Type, &c.Name, &cfg); err != nil {
+		if err := rows.Scan(&c.ID, &c.OrgID, &c.Type, &c.Name, &cfg); err != nil {
 			return nil, err
 		}
 		c.Config = []byte(cfg)

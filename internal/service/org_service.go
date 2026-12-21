@@ -192,6 +192,52 @@ func (s *OrgService) RemoveMember(ctx context.Context, orgID, developerID string
 	return s.store.RemoveOrgMember(ctx, orgID, developerID)
 }
 
+// VerifyMembership checks whether developerID belongs to orgID and returns their role.
+func (s *OrgService) VerifyMembership(ctx context.Context, orgID, developerID string) (bool, string, error) {
+	if orgID == "" || developerID == "" {
+		return false, "", nil
+	}
+	return s.store.IsOrgMember(ctx, orgID, developerID)
+}
+
+// GetOrgConfig returns the isolated config for orgID (with sensible defaults if not customized yet).
+func (s *OrgService) GetOrgConfig(ctx context.Context, orgID string) (domain.OrgConfig, error) {
+	cfg, err := s.store.GetOrgConfig(ctx, orgID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.OrgConfig{
+				OrgID:                  orgID,
+				FrontendName:           "Aegis Auth",
+				IDTokenTTLSeconds:      86400,
+				RefreshTokenTTLSeconds: 2592000,
+			}, nil
+		}
+		return domain.OrgConfig{}, err
+	}
+	return cfg, nil
+}
+
+// SaveOrgConfig validates and persists per-organization branding and token TTL settings.
+func (s *OrgService) SaveOrgConfig(ctx context.Context, cfg domain.OrgConfig) (domain.OrgConfig, error) {
+	if cfg.OrgID == "" {
+		return domain.OrgConfig{}, errors.New("org_id is required")
+	}
+	if cfg.FrontendName == "" {
+		cfg.FrontendName = "Aegis Auth"
+	}
+	if cfg.IDTokenTTLSeconds < 60 {
+		cfg.IDTokenTTLSeconds = 3600
+	}
+	if cfg.RefreshTokenTTLSeconds < 300 {
+		cfg.RefreshTokenTTLSeconds = 86400
+	}
+	cfg.UpdatedAt = time.Now().UTC()
+	if err := s.store.UpsertOrgConfig(ctx, cfg); err != nil {
+		return domain.OrgConfig{}, err
+	}
+	return cfg, nil
+}
+
 func slugify(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.ReplaceAll(s, " ", "-")

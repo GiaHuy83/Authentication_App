@@ -123,7 +123,7 @@ func (a *AdminService) DeleteClient(ctx context.Context, id string) error {
 
 // --- Local Passwords ---
 
-func (a *AdminService) CreatePassword(ctx context.Context, email, username, userID, plaintextPassword, preHashed string) (domain.Password, error) {
+func (a *AdminService) CreatePasswordForOrg(ctx context.Context, orgID, email, username, userID, plaintextPassword, preHashed string) (domain.Password, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" {
 		return domain.Password{}, errors.New("email is required")
@@ -148,6 +148,7 @@ func (a *AdminService) CreatePassword(ctx context.Context, email, username, user
 	}
 	pw := domain.Password{
 		Email:    email,
+		OrgID:    orgID,
 		Hash:     hash,
 		Username: username,
 		UserID:   userID,
@@ -157,6 +158,10 @@ func (a *AdminService) CreatePassword(ctx context.Context, email, username, user
 	}
 	pw.Hash = "" // never return hash in API responses
 	return pw, nil
+}
+
+func (a *AdminService) CreatePassword(ctx context.Context, email, username, userID, plaintextPassword, preHashed string) (domain.Password, error) {
+	return a.CreatePasswordForOrg(ctx, "", email, username, userID, plaintextPassword, preHashed)
 }
 
 func (a *AdminService) UpdatePassword(ctx context.Context, email, newUsername, newPlaintextPassword string) (domain.Password, error) {

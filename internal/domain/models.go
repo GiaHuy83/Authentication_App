@@ -48,6 +48,7 @@ type PKCE struct {
 // along with its per-service grant type restrictions, allowed scopes, and RBAC permissions.
 type Client struct {
 	ID                string              `json:"id"`
+	OrgID             string              `json:"org_id,omitempty"`
 	Secret            string              `json:"secret,omitempty"`
 	RedirectURIs      []string            `json:"redirect_uris"`
 	TrustedPeers      []string            `json:"trusted_peers,omitempty"`
@@ -141,6 +142,7 @@ type SigningKeys struct {
 // Password represents a local user credential in the built-in password database.
 type Password struct {
 	Email    string `json:"email"`
+	OrgID    string `json:"org_id,omitempty"`
 	Hash     string `json:"hash"` // format: pbkdf2_sha256$<iterations>$<salt_b64>$<dk_b64>
 	Username string `json:"username"`
 	UserID   string `json:"user_id"`
@@ -148,14 +150,16 @@ type Password struct {
 
 // ConnectorInfo describes a registered identity connector for UI display.
 type ConnectorInfo struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-	Name string `json:"name"`
+	ID    string `json:"id"`
+	OrgID string `json:"org_id,omitempty"`
+	Type  string `json:"type"`
+	Name  string `json:"name"`
 }
 
 // ConnectorRecord persists a dynamically configured upstream IdP connector in Storage.
 type ConnectorRecord struct {
 	ID     string `json:"id"`
+	OrgID  string `json:"org_id,omitempty"`
 	Type   string `json:"type"`
 	Name   string `json:"name"`
 	Config []byte `json:"config,omitempty"`
@@ -256,6 +260,18 @@ type OrgMember struct {
 	Name        string    `json:"name,omitempty"`
 	Role        string    `json:"role"`
 	JoinedAt    time.Time `json:"joined_at"`
+}
+
+// OrgConfig stores per-organization branding and OAuth2/OIDC settings isolated per tenant.
+type OrgConfig struct {
+	OrgID                  string    `json:"org_id"`
+	FrontendName           string    `json:"frontend_name"`
+	LogoURL                string    `json:"logo_url,omitempty"`
+	SkipApprovalScreen     bool      `json:"skip_approval_screen"`
+	IDTokenTTLSeconds      int64     `json:"id_token_ttl_seconds"`
+	RefreshTokenTTLSeconds int64     `json:"refresh_token_ttl_seconds"`
+	AllowedOrigins         []string  `json:"allowed_origins,omitempty"`
+	UpdatedAt              time.Time `json:"updated_at"`
 }
 
 // DiscoveryDocument is served at /.well-known/openid-configuration.
