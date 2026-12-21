@@ -30,6 +30,8 @@ Clean-room implementation đầy đủ của **Dex OIDC / OAuth 2.0 Identity Pro
   - **OAuth2 Clients**: tạo/xóa Client, nhập `Redirect URIs`, bật `Public / PKCE`, nhận ngay `client_id` & `client_secret`.
   - **Users & Sessions**: tạo/xóa Local User, xem Refresh Token đang hoạt động, bấm **Revoke**, **Global Logout**, hoặc **Blacklist JWT `jti`** trực tiếp.
   - **OIDC Test Playground**: 1-click đăng nhập thử với PKCE `S256` (`dex-playground`), tự giải mã JWT và bấm thử `/userinfo`, `/introspect`, `Refresh`, `/revoke`, `/logout` ngay trên trình duyệt.
+- **Remote & Stdio MCP Server cho AI Agents (`/mcp` & `cmd/mcp`)**:
+  - Cho phép Cursor, Antigravity, Claude Code tự động đăng ký OAuth2 Client, cấu hình RBAC, bật Google/GitHub/Facebook, đăng ký Webhook, verify token và sinh code tích hợp — xem tài liệu chi tiết tại [MCP_GUIDE.md](MCP_GUIDE.md).
 - **Management Admin API (`api/v2`)**:
   - Listener riêng (`admin_listen_addr`, mặc định `127.0.0.1:5557`) bảo vệ bằng Bearer token, hỗ trợ CRUD Clients, Passwords (+ Verify), List/Revoke Refresh Tokens, Version, Discovery.
   - Kèm sẵn hợp đồng gRPC [api/v2/api.proto](api/v2/api.proto) tương thích Dex.
