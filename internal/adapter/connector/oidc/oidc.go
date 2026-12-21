@@ -2,14 +2,19 @@ package oidc
 
 import (
 	"context"
+	stdcrypto "crypto"
+	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"dex-auth/internal/domain"
@@ -19,10 +24,11 @@ import (
 type Config struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
-	Issuer       string   `json:"issuer,omitempty"` // If set, auto-discovers endpoints via /.well-known/openid-configuration
+	Issuer       string   `json:"issuer,omitempty"` // If set, auto-discovers endpoints + jwks_uri via /.well-known/openid-configuration
 	AuthURL      string   `json:"auth_url,omitempty"`
 	TokenURL     string   `json:"token_url,omitempty"`
 	UserInfoURL  string   `json:"userinfo_url,omitempty"`
+	JWKSURL      string   `json:"jwks_url,omitempty"`
 	ClientID     string   `json:"client_id"`
 	ClientSecret string   `json:"client_secret"`
 	RedirectURI  string   `json:"redirect_uri"`
@@ -34,11 +40,15 @@ type Config struct {
 }
 
 // Connector implements domain.CallbackConnector and domain.RefreshConnector
-// against any standard OAuth2 / OIDC upstream provider using only Go stdlib.
+// against any standard OAuth2 / OIDC upstream provider with real JWKS RS256 verification.
 type Connector struct {
 	info       domain.ConnectorInfo
 	cfg        Config
 	httpClient *http.Client
+
+	jwksMu      sync.RWMutex
+	jwksKeys    map[string]*rsa.PublicKey
+	jwksFetched time.Time
 }
 
 // New constructs an OIDC/OAuth2 upstream connector. If Issuer is configured without
@@ -207,12 +217,25 @@ func (c *Connector) postToken(ctx context.Context, form url.Values) (upstreamTok
 func (c *Connector) buildIdentity(ctx context.Context, tok upstreamTokenResp) (domain.Identity, error) {
 	claims := make(map[string]any)
 
-	// 1. Extract claims from upstream id_token payload (if present).
+	// 1. Verify and extract claims from upstream id_token (if present).
 	if tok.IDToken != "" {
-		if parsed, err := decodeJWTPayload(tok.IDToken); err == nil {
-			for k, v := range parsed {
-				claims[k] = v
+		var (
+			parsed map[string]any
+			err    error
+		)
+		if c.cfg.JWKSURL != "" {
+			parsed, err = c.verifyUpstreamIDToken(ctx, tok.IDToken)
+			if err != nil {
+				return domain.Identity{}, fmt.Errorf("verify upstream id_token: %w", err)
 			}
+		} else {
+			parsed, err = decodeJWTPayload(tok.IDToken)
+			if err != nil {
+				return domain.Identity{}, fmt.Errorf("decode upstream id_token: %w", err)
+			}
+		}
+		for k, v := range parsed {
+			claims[k] = v
 		}
 	}
 
@@ -309,6 +332,7 @@ func discoverEndpoints(ctx context.Context, client *http.Client, cfg *Config) er
 		AuthURL     string `json:"authorization_endpoint"`
 		TokenURL    string `json:"token_endpoint"`
 		UserInfoURL string `json:"userinfo_endpoint"`
+		JWKSURI     string `json:"jwks_uri"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
 		return err
@@ -322,7 +346,179 @@ func discoverEndpoints(ctx context.Context, client *http.Client, cfg *Config) er
 	if cfg.UserInfoURL == "" {
 		cfg.UserInfoURL = doc.UserInfoURL
 	}
+	if cfg.JWKSURL == "" {
+		cfg.JWKSURL = doc.JWKSURI
+	}
 	return nil
+}
+
+// verifyUpstreamIDToken verifies an upstream OIDC ID Token's RS256 signature against
+// the upstream provider's JWKS endpoint, as well as exp, iss, and aud claims.
+func (c *Connector) verifyUpstreamIDToken(ctx context.Context, rawJWT string) (map[string]any, error) {
+	parts := strings.Split(rawJWT, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("malformed upstream jwt")
+	}
+
+	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, errors.New("invalid jwt header encoding")
+	}
+	var header struct {
+		Alg string `json:"alg"`
+		Kid string `json:"kid"`
+	}
+	if err := json.Unmarshal(headerBytes, &header); err != nil {
+		return nil, errors.New("invalid jwt header json")
+	}
+	if header.Alg != "RS256" {
+		return nil, fmt.Errorf("unsupported upstream id_token alg: %s", header.Alg)
+	}
+
+	pub, err := c.getUpstreamPublicKey(ctx, header.Kid)
+	if err != nil {
+		return nil, err
+	}
+
+	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, errors.New("invalid jwt signature encoding")
+	}
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(pub, stdcrypto.SHA256, digest[:], sigBytes); err != nil {
+		return nil, errors.New("invalid upstream id_token signature")
+	}
+
+	claims, err := decodeJWTPayload(rawJWT)
+	if err != nil {
+		return nil, err
+	}
+
+	// Validate exp (30s clock skew tolerance).
+	if expRaw, ok := claims["exp"].(float64); ok {
+		if time.Now().Unix() > int64(expRaw)+30 {
+			return nil, errors.New("upstream id_token expired")
+		}
+	}
+
+	// Validate iss if configured.
+	if c.cfg.Issuer != "" {
+		iss, _ := claims["iss"].(string)
+		if strings.TrimRight(iss, "/") != strings.TrimRight(c.cfg.Issuer, "/") {
+			return nil, fmt.Errorf("upstream id_token issuer mismatch: got %q", iss)
+		}
+	}
+
+	// Validate aud contains our client_id.
+	if !audienceMatches(claims["aud"], c.cfg.ClientID) {
+		return nil, errors.New("upstream id_token audience does not match client_id")
+	}
+
+	return claims, nil
+}
+
+func (c *Connector) getUpstreamPublicKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+	c.jwksMu.RLock()
+	if time.Since(c.jwksFetched) < 5*time.Minute && len(c.jwksKeys) > 0 {
+		if pub, ok := lookupKey(c.jwksKeys, kid); ok {
+			c.jwksMu.RUnlock()
+			return pub, nil
+		}
+	}
+	c.jwksMu.RUnlock()
+
+	if err := c.refreshJWKS(ctx); err != nil {
+		return nil, err
+	}
+
+	c.jwksMu.RLock()
+	defer c.jwksMu.RUnlock()
+	if pub, ok := lookupKey(c.jwksKeys, kid); ok {
+		return pub, nil
+	}
+	return nil, fmt.Errorf("upstream signing key kid=%q not found in JWKS", kid)
+}
+
+func lookupKey(keys map[string]*rsa.PublicKey, kid string) (*rsa.PublicKey, bool) {
+	if kid != "" {
+		pub, ok := keys[kid]
+		return pub, ok
+	}
+	if len(keys) == 1 {
+		for _, pub := range keys {
+			return pub, true
+		}
+	}
+	return nil, false
+}
+
+func (c *Connector) refreshJWKS(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.JWKSURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("upstream jwks returned status %d", resp.StatusCode)
+	}
+	var jwks struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+			Kid string `json:"kid"`
+			N   string `json:"n"`
+			E   string `json:"e"`
+		} `json:"keys"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&jwks); err != nil {
+		return err
+	}
+
+	parsed := make(map[string]*rsa.PublicKey, len(jwks.Keys))
+	for _, k := range jwks.Keys {
+		if k.Kty != "RSA" || k.N == "" || k.E == "" {
+			continue
+		}
+		nBytes, err := base64.RawURLEncoding.DecodeString(k.N)
+		if err != nil {
+			continue
+		}
+		eBytes, err := base64.RawURLEncoding.DecodeString(k.E)
+		if err != nil {
+			continue
+		}
+		eInt := int(new(big.Int).SetBytes(eBytes).Int64())
+		if eInt <= 0 {
+			continue
+		}
+		parsed[k.Kid] = &rsa.PublicKey{
+			N: new(big.Int).SetBytes(nBytes),
+			E: eInt,
+		}
+	}
+
+	c.jwksMu.Lock()
+	c.jwksKeys = parsed
+	c.jwksFetched = time.Now()
+	c.jwksMu.Unlock()
+	return nil
+}
+
+func audienceMatches(aud any, clientID string) bool {
+	switch v := aud.(type) {
+	case string:
+		return v == clientID
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && s == clientID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func decodeJWTPayload(jwtStr string) (map[string]any, error) {

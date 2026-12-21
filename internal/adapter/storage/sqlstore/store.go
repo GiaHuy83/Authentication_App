@@ -68,7 +68,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 			trusted_peers TEXT NOT NULL,
 			public BOOLEAN NOT NULL,
 			name TEXT NOT NULL,
-			logo_url TEXT NOT NULL
+			logo_url TEXT NOT NULL,
+			allowed_grant_types TEXT NOT NULL DEFAULT '[]',
+			allowed_scopes TEXT NOT NULL DEFAULT '[]',
+			permissions TEXT NOT NULL DEFAULT '{}'
 		)`,
 		`CREATE TABLE IF NOT EXISTS auth_requests (
 			id TEXT PRIMARY KEY,
@@ -128,18 +131,21 @@ func (s *Store) Migrate(ctx context.Context) error {
 func (s *Store) CreateClient(ctx context.Context, c domain.Client) error {
 	ru, _ := json.Marshal(c.RedirectURIs)
 	tp, _ := json.Marshal(c.TrustedPeers)
+	agt, _ := json.Marshal(c.AllowedGrantTypes)
+	as, _ := json.Marshal(c.AllowedScopes)
+	perms, _ := json.Marshal(c.Permissions)
 	_, err := s.db.ExecContext(ctx, s.rebind(
-		`INSERT INTO clients (id, secret, redirect_uris, trusted_peers, public, name, logo_url) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-	), c.ID, c.Secret, string(ru), string(tp), c.Public, c.Name, c.LogoURL)
+		`INSERT INTO clients (id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	), c.ID, c.Secret, string(ru), string(tp), c.Public, c.Name, c.LogoURL, string(agt), string(as), string(perms))
 	return mapExecErr(err)
 }
 
 func (s *Store) GetClient(ctx context.Context, id string) (domain.Client, error) {
 	var c domain.Client
-	var ru, tp string
+	var ru, tp, agt, as, perms string
 	err := s.db.QueryRowContext(ctx, s.rebind(
-		`SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url FROM clients WHERE id = ?`,
-	), id).Scan(&c.ID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL)
+		`SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
+	), id).Scan(&c.ID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL, &agt, &as, &perms)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Client{}, domain.ErrNotFound
 	}
@@ -148,16 +154,19 @@ func (s *Store) GetClient(ctx context.Context, id string) (domain.Client, error)
 	}
 	_ = json.Unmarshal([]byte(ru), &c.RedirectURIs)
 	_ = json.Unmarshal([]byte(tp), &c.TrustedPeers)
+	_ = json.Unmarshal([]byte(agt), &c.AllowedGrantTypes)
+	_ = json.Unmarshal([]byte(as), &c.AllowedScopes)
+	_ = json.Unmarshal([]byte(perms), &c.Permissions)
 	return c, nil
 }
 
 func (s *Store) UpdateClient(ctx context.Context, id string, updater func(c domain.Client) (domain.Client, error)) error {
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		var old domain.Client
-		var ru, tp string
+		var ru, tp, agt, as, perms string
 		err := tx.QueryRowContext(ctx, s.rebind(
-			`SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url FROM clients WHERE id = ?`,
-		), id).Scan(&old.ID, &old.Secret, &ru, &tp, &old.Public, &old.Name, &old.LogoURL)
+			`SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients WHERE id = ?`,
+		), id).Scan(&old.ID, &old.Secret, &ru, &tp, &old.Public, &old.Name, &old.LogoURL, &agt, &as, &perms)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
@@ -166,6 +175,9 @@ func (s *Store) UpdateClient(ctx context.Context, id string, updater func(c doma
 		}
 		_ = json.Unmarshal([]byte(ru), &old.RedirectURIs)
 		_ = json.Unmarshal([]byte(tp), &old.TrustedPeers)
+		_ = json.Unmarshal([]byte(agt), &old.AllowedGrantTypes)
+		_ = json.Unmarshal([]byte(as), &old.AllowedScopes)
+		_ = json.Unmarshal([]byte(perms), &old.Permissions)
 
 		updated, err := updater(old)
 		if err != nil {
@@ -173,15 +185,18 @@ func (s *Store) UpdateClient(ctx context.Context, id string, updater func(c doma
 		}
 		newRU, _ := json.Marshal(updated.RedirectURIs)
 		newTP, _ := json.Marshal(updated.TrustedPeers)
+		newAGT, _ := json.Marshal(updated.AllowedGrantTypes)
+		newAS, _ := json.Marshal(updated.AllowedScopes)
+		newPerms, _ := json.Marshal(updated.Permissions)
 		_, err = tx.ExecContext(ctx, s.rebind(
-			`UPDATE clients SET secret=?, redirect_uris=?, trusted_peers=?, public=?, name=?, logo_url=? WHERE id=?`,
-		), updated.Secret, string(newRU), string(newTP), updated.Public, updated.Name, updated.LogoURL, id)
+			`UPDATE clients SET secret=?, redirect_uris=?, trusted_peers=?, public=?, name=?, logo_url=?, allowed_grant_types=?, allowed_scopes=?, permissions=? WHERE id=?`,
+		), updated.Secret, string(newRU), string(newTP), updated.Public, updated.Name, updated.LogoURL, string(newAGT), string(newAS), string(newPerms), id)
 		return err
 	})
 }
 
 func (s *Store) ListClients(ctx context.Context) ([]domain.Client, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url FROM clients`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, secret, redirect_uris, trusted_peers, public, name, logo_url, allowed_grant_types, allowed_scopes, permissions FROM clients`)
 	if err != nil {
 		return nil, err
 	}
@@ -190,12 +205,15 @@ func (s *Store) ListClients(ctx context.Context) ([]domain.Client, error) {
 	var out []domain.Client
 	for rows.Next() {
 		var c domain.Client
-		var ru, tp string
-		if err := rows.Scan(&c.ID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL); err != nil {
+		var ru, tp, agt, as, perms string
+		if err := rows.Scan(&c.ID, &c.Secret, &ru, &tp, &c.Public, &c.Name, &c.LogoURL, &agt, &as, &perms); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(ru), &c.RedirectURIs)
 		_ = json.Unmarshal([]byte(tp), &c.TrustedPeers)
+		_ = json.Unmarshal([]byte(agt), &c.AllowedGrantTypes)
+		_ = json.Unmarshal([]byte(as), &c.AllowedScopes)
+		_ = json.Unmarshal([]byte(perms), &c.Permissions)
 		out = append(out, c)
 	}
 	return out, rows.Err()

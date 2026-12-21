@@ -34,6 +34,7 @@ type Options struct {
 	DevicePollInterval       time.Duration
 	RefreshTokenReuseWindow  time.Duration
 	RefreshTokenAbsoluteLife time.Duration
+	PasswordConnectorID      string // e.g. "local" to enable grant_type=password (ROPC)
 	Revocation               domain.RevocationStore
 	Logger                   *slog.Logger
 	Now                      func() time.Time
@@ -117,8 +118,8 @@ func (s *AuthService) Discovery() domain.DiscoveryDocument {
 		IDTokenSigningAlgValuesSupported:  []string{"RS256"},
 		ScopesSupported:                   []string{"openid", "email", "groups", "profile", "offline_access", "federated:id"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_basic", "client_secret_post", "none"},
-		ClaimsSupported:                   []string{"iss", "sub", "aud", "exp", "iat", "nonce", "at_hash", "email", "email_verified", "name", "preferred_username", "groups", "federated_claims"},
-		GrantTypesSupported:               []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"},
+		ClaimsSupported:                   []string{"iss", "sub", "aud", "exp", "iat", "nonce", "at_hash", "email", "email_verified", "name", "preferred_username", "groups", "permissions", "federated_claims", "act"},
+		GrantTypesSupported:               []string{"authorization_code", "refresh_token", DeviceGrantType, PasswordGrantType, TokenExchangeGrantType},
 		CodeChallengeMethodsSupported:     []string{"S256", "plain"},
 	}
 }
@@ -182,6 +183,12 @@ func (s *AuthService) StartAuth(ctx context.Context, in StartAuthInput) (domain.
 	scopes := strings.Fields(in.Scope)
 	if !slices.Contains(scopes, "openid") {
 		return domain.AuthRequest{}, domain.NewOAuthError(http.StatusBadRequest, domain.ErrCodeInvalidScope, "missing required openid scope")
+	}
+	if !isGrantAllowed(client, "authorization_code") {
+		return domain.AuthRequest{}, domain.NewOAuthError(http.StatusUnauthorized, domain.ErrCodeUnauthorizedClient, "client is not allowed to use authorization_code grant")
+	}
+	if err := validateAllowedScopes(client, scopes); err != nil {
+		return domain.AuthRequest{}, err
 	}
 
 	// Validate cross-client audience scopes against TrustedPeers.
@@ -434,6 +441,9 @@ func (s *AuthService) ExchangeAuthCode(ctx context.Context, in ExchangeCodeInput
 	if err != nil {
 		return domain.TokenResponse{}, err
 	}
+	if !isGrantAllowed(client, "authorization_code") {
+		return domain.TokenResponse{}, domain.NewOAuthError(http.StatusUnauthorized, domain.ErrCodeUnauthorizedClient, "client is not allowed to use authorization_code grant")
+	}
 
 	code, err := s.store.ConsumeAuthCode(ctx, in.Code)
 	if err != nil {
@@ -497,6 +507,9 @@ func (s *AuthService) RefreshTokens(ctx context.Context, in RefreshInput) (domai
 	client, err := s.authenticateClient(ctx, in.ClientID, in.ClientSecret)
 	if err != nil {
 		return domain.TokenResponse{}, err
+	}
+	if !isGrantAllowed(client, "refresh_token") {
+		return domain.TokenResponse{}, domain.NewOAuthError(http.StatusUnauthorized, domain.ErrCodeUnauthorizedClient, "client is not allowed to use refresh_token grant")
 	}
 
 	rtID, rtSecret, err := decodeRefreshToken(in.RefreshToken)
@@ -725,6 +738,11 @@ func (s *AuthService) mintTokens(ctx context.Context, clientID, connID string, c
 	}
 	if slices.Contains(scopes, "groups") && len(claims.Groups) > 0 {
 		common["groups"] = claims.Groups
+	}
+	if client, err := s.store.GetClient(ctx, clientID); err == nil {
+		if perms := resolveServicePermissions(client, claims.UserID, claims.Groups); len(perms) > 0 {
+			common["permissions"] = perms
+		}
 	}
 	if slices.Contains(scopes, "federated:id") {
 		common["federated_claims"] = map[string]string{

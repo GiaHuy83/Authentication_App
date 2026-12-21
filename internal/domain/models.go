@@ -44,15 +44,19 @@ type PKCE struct {
 	CodeChallengeMethod string `json:"code_challenge_method,omitempty"`
 }
 
-// Client represents a registered OAuth2/OIDC client application.
+// Client represents a registered OAuth2/OIDC client application (service)
+// along with its per-service grant type restrictions, allowed scopes, and RBAC permissions.
 type Client struct {
-	ID           string   `json:"id"`
-	Secret       string   `json:"secret,omitempty"`
-	RedirectURIs []string `json:"redirect_uris"`
-	TrustedPeers []string `json:"trusted_peers,omitempty"`
-	Public       bool     `json:"public,omitempty"`
-	Name         string   `json:"name"`
-	LogoURL      string   `json:"logo_url,omitempty"`
+	ID                string              `json:"id"`
+	Secret            string              `json:"secret,omitempty"`
+	RedirectURIs      []string            `json:"redirect_uris"`
+	TrustedPeers      []string            `json:"trusted_peers,omitempty"`
+	Public            bool                `json:"public,omitempty"`
+	Name              string              `json:"name"`
+	LogoURL           string              `json:"logo_url,omitempty"`
+	AllowedGrantTypes []string            `json:"allowed_grant_types,omitempty"` // e.g. ["authorization_code","refresh_token","password","urn:ietf:params:oauth:grant-type:token-exchange"]
+	AllowedScopes     []string            `json:"allowed_scopes,omitempty"`      // if non-empty, restricts requested scopes for this service
+	Permissions       map[string][]string `json:"permissions,omitempty"`         // per-service RBAC: subject (userID / group / "*") -> granted permissions
 }
 
 // AuthRequest tracks an in-flight interactive OAuth2/OIDC authorization flow.
@@ -208,19 +212,20 @@ type DeviceCodeResponse struct {
 
 // TokenIntrospectionResponse is returned by POST /introspect (RFC 7662).
 type TokenIntrospectionResponse struct {
-	Active    bool     `json:"active"`
-	Scope     string   `json:"scope,omitempty"`
-	ClientID  string   `json:"client_id,omitempty"`
-	Username  string   `json:"username,omitempty"`
-	Email     string   `json:"email,omitempty"`
-	TokenType string   `json:"token_type,omitempty"`
-	Exp       int64    `json:"exp,omitempty"`
-	Iat       int64    `json:"iat,omitempty"`
-	Sub       string   `json:"sub,omitempty"`
-	Aud       any      `json:"aud,omitempty"`
-	Iss       string   `json:"iss,omitempty"`
-	Jti       string   `json:"jti,omitempty"`
-	Groups    []string `json:"groups,omitempty"`
+	Active      bool     `json:"active"`
+	Scope       string   `json:"scope,omitempty"`
+	ClientID    string   `json:"client_id,omitempty"`
+	Username    string   `json:"username,omitempty"`
+	Email       string   `json:"email,omitempty"`
+	TokenType   string   `json:"token_type,omitempty"`
+	Exp         int64    `json:"exp,omitempty"`
+	Iat         int64    `json:"iat,omitempty"`
+	Sub         string   `json:"sub,omitempty"`
+	Aud         any      `json:"aud,omitempty"`
+	Iss         string   `json:"iss,omitempty"`
+	Jti         string   `json:"jti,omitempty"`
+	Groups      []string `json:"groups,omitempty"`
+	Permissions []string `json:"permissions,omitempty"`
 }
 
 // DiscoveryDocument is served at /.well-known/openid-configuration.

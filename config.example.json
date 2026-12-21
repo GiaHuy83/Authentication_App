@@ -6,7 +6,14 @@
   "frontend_name": "Aegis Auth",
   "skip_approval_screen": false,
   "enable_password_db": true,
+  "password_connector": "local",
   "enable_mock_idp": true,
+  "grpc": {
+    "addr": "",
+    "tls_cert": "",
+    "tls_key": "",
+    "tls_client_ca": ""
+  },
   "logging": {
     "level": "info",
     "format": "json",

@@ -8,28 +8,31 @@ import (
 
 	"dex-auth/internal/adapter/connector"
 	"dex-auth/internal/adapter/connector/oidc"
+	"dex-auth/internal/adapter/grpcserver"
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
 	"dex-auth/internal/observability"
 )
 
 // Config holds the full runtime configuration for the Dex-style Auth server.
 type Config struct {
-	Issuer           string                  `json:"issuer"`
-	ListenAddr       string                  `json:"listen_addr"`
-	AdminListenAddr  string                  `json:"admin_listen_addr,omitempty"`
-	AdminToken       string                  `json:"admin_token,omitempty"`
-	FrontendName     string                  `json:"frontend_name"`
-	SkipApproval     bool                    `json:"skip_approval_screen"`
-	EnablePasswordDB bool                    `json:"enable_password_db"`
-	EnableMockIdP    bool                    `json:"enable_mock_idp"`
-	Logging          observability.LogConfig `json:"logging"`
-	Storage          StorageConfig           `json:"storage"`
-	Revocation       RevocationConfig        `json:"revocation"`
-	Expiry           ExpiryConfig            `json:"expiry"`
-	StaticClients    []ClientConfig          `json:"static_clients"`
-	StaticPasswords  []PasswordConfig        `json:"static_passwords"`
-	Connectors       []connector.Spec        `json:"connectors,omitempty"`
-	OIDCConnectors   []oidc.Config           `json:"oidc_connectors,omitempty"` // legacy alias
+	Issuer            string                  `json:"issuer"`
+	ListenAddr        string                  `json:"listen_addr"`
+	AdminListenAddr   string                  `json:"admin_listen_addr,omitempty"`
+	AdminToken        string                  `json:"admin_token,omitempty"`
+	GRPC              grpcserver.Config       `json:"grpc,omitempty"`
+	FrontendName      string                  `json:"frontend_name"`
+	SkipApproval      bool                    `json:"skip_approval_screen"`
+	EnablePasswordDB  bool                    `json:"enable_password_db"`
+	PasswordConnector string                  `json:"password_connector,omitempty"` // e.g. "local" to enable grant_type=password (ROPC)
+	EnableMockIdP     bool                    `json:"enable_mock_idp"`
+	Logging           observability.LogConfig `json:"logging"`
+	Storage           StorageConfig           `json:"storage"`
+	Revocation        RevocationConfig        `json:"revocation"`
+	Expiry            ExpiryConfig            `json:"expiry"`
+	StaticClients     []ClientConfig          `json:"static_clients"`
+	StaticPasswords   []PasswordConfig        `json:"static_passwords"`
+	Connectors        []connector.Spec        `json:"connectors,omitempty"`
+	OIDCConnectors    []oidc.Config           `json:"oidc_connectors,omitempty"` // legacy alias
 }
 
 type RevocationConfig struct {
@@ -55,12 +58,15 @@ type ExpiryConfig struct {
 }
 
 type ClientConfig struct {
-	ID           string   `json:"id"`
-	Secret       string   `json:"secret,omitempty"`
-	Name         string   `json:"name"`
-	Public       bool     `json:"public,omitempty"`
-	RedirectURIs []string `json:"redirect_uris"`
-	TrustedPeers []string `json:"trusted_peers,omitempty"`
+	ID                string              `json:"id"`
+	Secret            string              `json:"secret,omitempty"`
+	Name              string              `json:"name"`
+	Public            bool                `json:"public,omitempty"`
+	RedirectURIs      []string            `json:"redirect_uris"`
+	TrustedPeers      []string            `json:"trusted_peers,omitempty"`
+	AllowedGrantTypes []string            `json:"allowed_grant_types,omitempty"`
+	AllowedScopes     []string            `json:"allowed_scopes,omitempty"`
+	Permissions       map[string][]string `json:"permissions,omitempty"`
 }
 
 type PasswordConfig struct {
@@ -78,10 +84,11 @@ func Default() Config {
 		ListenAddr:       "127.0.0.1:5556",
 		AdminListenAddr:  "127.0.0.1:5557",
 		AdminToken:       "dev-admin-token",
-		FrontendName:     "Aegis Auth",
-		SkipApproval:     false,
-		EnablePasswordDB: true,
-		EnableMockIdP:    true,
+		FrontendName:      "Aegis Auth",
+		SkipApproval:      false,
+		EnablePasswordDB:  true,
+		PasswordConnector: "local",
+		EnableMockIdP:     true,
 		Logging: observability.LogConfig{
 			Level:     "info",
 			Format:    "json",

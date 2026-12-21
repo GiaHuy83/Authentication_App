@@ -89,6 +89,15 @@ func (a *AdminService) UpdateClient(ctx context.Context, id string, patch domain
 		if patch.Secret != "" {
 			old.Secret = patch.Secret
 		}
+		if patch.AllowedGrantTypes != nil {
+			old.AllowedGrantTypes = patch.AllowedGrantTypes
+		}
+		if patch.AllowedScopes != nil {
+			old.AllowedScopes = patch.AllowedScopes
+		}
+		if patch.Permissions != nil {
+			old.Permissions = patch.Permissions
+		}
 		updated = old
 		return old, nil
 	})

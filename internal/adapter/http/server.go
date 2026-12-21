@@ -348,9 +348,42 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		s.tokenIssued.Add(1)
 		writeJSON(w, http.StatusOK, resp)
 
+	case service.PasswordGrantType:
+		resp, err := s.svc.PasswordGrant(r.Context(), service.PasswordGrantInput{
+			ClientID:     clientID,
+			ClientSecret: clientSecret,
+			Username:     r.FormValue("username"),
+			Password:     r.FormValue("password"),
+			Scope:        r.FormValue("scope"),
+		})
+		if err != nil {
+			s.tokenErrors.Add(1)
+			writeOAuthJSONError(w, err)
+			return
+		}
+		s.tokenIssued.Add(1)
+		writeJSON(w, http.StatusOK, resp)
+
+	case service.TokenExchangeGrantType:
+		resp, err := s.svc.TokenExchange(r.Context(), service.TokenExchangeInput{
+			ClientID:         clientID,
+			ClientSecret:     clientSecret,
+			SubjectToken:     r.FormValue("subject_token"),
+			SubjectTokenType: r.FormValue("subject_token_type"),
+			Audience:         r.FormValue("audience"),
+			Scope:            r.FormValue("scope"),
+		})
+		if err != nil {
+			s.tokenErrors.Add(1)
+			writeOAuthJSONError(w, err)
+			return
+		}
+		s.tokenIssued.Add(1)
+		writeJSON(w, http.StatusOK, resp)
+
 	default:
 		s.tokenErrors.Add(1)
-		writeOAuthJSONError(w, domain.NewOAuthError(http.StatusBadRequest, domain.ErrCodeUnsupportedGrantType, "supported grant_types: authorization_code, refresh_token, urn:ietf:params:oauth:grant-type:device_code"))
+		writeOAuthJSONError(w, domain.NewOAuthError(http.StatusBadRequest, domain.ErrCodeUnsupportedGrantType, "supported grant_types: authorization_code, refresh_token, device_code, password, token-exchange"))
 	}
 }
 

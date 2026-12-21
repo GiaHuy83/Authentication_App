@@ -182,6 +182,13 @@ func (s *AuthService) IntrospectToken(ctx context.Context, clientID, clientSecre
 				}
 			}
 		}
+		if rawPerms, ok := claims["permissions"].([]any); ok {
+			for _, p := range rawPerms {
+				if ps, ok := p.(string); ok {
+					resp.Permissions = append(resp.Permissions, ps)
+				}
+			}
+		}
 		return resp, nil
 	}
 

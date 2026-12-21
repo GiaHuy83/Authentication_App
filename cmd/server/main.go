@@ -21,6 +21,7 @@ import (
 	"dex-auth/internal/adapter/connector/mock"
 	"dex-auth/internal/adapter/connector/oidc"
 	"dex-auth/internal/adapter/console"
+	"dex-auth/internal/adapter/grpcserver"
 	httpadapter "dex-auth/internal/adapter/http"
 	memrevocation "dex-auth/internal/adapter/revocation/memory"
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
@@ -71,12 +72,15 @@ func main() {
 	// Seed static OAuth2 clients (ignore ErrAlreadyExists on persistent restarts).
 	for _, c := range cfg.StaticClients {
 		err := store.CreateClient(ctx, domain.Client{
-			ID:           c.ID,
-			Secret:       c.Secret,
-			Name:         c.Name,
-			Public:       c.Public,
-			RedirectURIs: c.RedirectURIs,
-			TrustedPeers: c.TrustedPeers,
+			ID:                c.ID,
+			Secret:            c.Secret,
+			Name:              c.Name,
+			Public:            c.Public,
+			RedirectURIs:      c.RedirectURIs,
+			TrustedPeers:      c.TrustedPeers,
+			AllowedGrantTypes: c.AllowedGrantTypes,
+			AllowedScopes:     c.AllowedScopes,
+			Permissions:       c.Permissions,
 		})
 		if err != nil && !errors.Is(err, domain.ErrAlreadyExists) {
 			fatal(logger, "failed to seed static client "+c.ID, err)
@@ -208,6 +212,7 @@ func main() {
 		DevicePollInterval:       devicePollInterval,
 		RefreshTokenReuseWindow:  reuseWindow,
 		RefreshTokenAbsoluteLife: refreshLife,
+		PasswordConnectorID:      cfg.PasswordConnector,
 		Revocation:               revStore,
 		Logger:                   logger,
 	}, store, reg)
@@ -266,6 +271,38 @@ func main() {
 		}()
 	}
 
+	// 5b. Internal gRPC Management API Server with TLS / mTLS (optional).
+	var grpcSrv *http.Server
+	if cfg.GRPC.Addr != "" {
+		tlsCfg, err := grpcserver.BuildTLSConfig(cfg.GRPC)
+		if err != nil {
+			fatal(logger, "failed to configure gRPC TLS/mTLS", err)
+		}
+		grpcHandler := observability.HTTPMiddleware(logger, "grpc-api", grpcserver.NewServer(adminSvc))
+		grpcSrv = &http.Server{
+			Addr:              cfg.GRPC.Addr,
+			Handler:           grpcHandler,
+			TLSConfig:         tlsCfg,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			logger.Info("gRPC management API started",
+				slog.String("addr", cfg.GRPC.Addr),
+				slog.Bool("tls", tlsCfg != nil),
+				slog.Bool("mtls", cfg.GRPC.TLSClientCA != ""),
+			)
+			var serveErr error
+			if tlsCfg != nil {
+				serveErr = grpcSrv.ListenAndServeTLS("", "")
+			} else {
+				serveErr = grpcSrv.ListenAndServe()
+			}
+			if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				fatal(logger, "grpc server error", serveErr)
+			}
+		}()
+	}
+
 	<-ctx.Done()
 	logger.Info("shutdown signal received, draining connections...")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -273,6 +310,9 @@ func main() {
 	_ = publicSrv.Shutdown(shutdownCtx)
 	if adminSrv != nil {
 		_ = adminSrv.Shutdown(shutdownCtx)
+	}
+	if grpcSrv != nil {
+		_ = grpcSrv.Shutdown(shutdownCtx)
 	}
 	logger.Info("server stopped cleanly")
 }
