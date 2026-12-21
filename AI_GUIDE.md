@@ -116,7 +116,28 @@ Every outbound `POST` includes headers:
 
 ---
 
-## 5. Ready-to-Use Prompt Template for AI Assistants
+## 5. Remote MCP Server for AI Agents (`/mcp` on Render — Zero Local Build!)
+
+Connect any AI IDE (Antigravity / Cursor / Claude Code / VS Code) directly to the deployed Remote Streamable HTTP MCP endpoint — **no local binary or Go install required**:
+
+```json
+{
+  "mcpServers": {
+    "aegis-auth": {
+      "url": "https://authentication-app-2grm.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_ADMIN_TOKEN>"
+      }
+    }
+  }
+}
+```
+*(Optional stdio mode is also available via `go build -o aegis-mcp.exe ./cmd/mcp`.)*
+Available MCP tools: `get_oidc_discovery`, `setup_app_client`, `list_clients`, `delete_client`, `create_local_user`, `configure_connector`, `register_webhook`, `verify_token`, `generate_integration_snippet`, plus resource `aegis://ai-guide`.
+
+---
+
+## 6. Ready-to-Use Prompt Template for AI Assistants
 
 Copy and paste this into another project's AI assistant:
 > *"Integrate authentication with my OIDC Auth Server at `{{AUTH_URL}}`. Read `AI_GUIDE.md` for all endpoints. Use Authorization Code Flow with PKCE `S256`, verify access tokens via `{{AUTH_URL}}/webhook/verify` (checking `required_permission`), and handle `session.global_logout` webhooks signed with `X-Auth-Signature` (HMAC-SHA256)."*
