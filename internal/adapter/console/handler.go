@@ -85,6 +85,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) routes() {
+	h.mux.HandleFunc("GET /docs", h.handleDocsPage)
 	h.mux.HandleFunc("GET /console", h.handleConsolePage)
 	h.mux.HandleFunc("GET /console/callback", h.handlePlaygroundCallback)
 	h.mux.HandleFunc("GET /console/providers", h.handleProviders)
@@ -490,6 +491,14 @@ func (h *Handler) handleIsolatedCreatePassword(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusCreated, pw)
+}
+
+func (h *Handler) handleDocsPage(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = docsTmpl.Execute(w, map[string]string{
+		"IssuerName": h.issuerName,
+		"IssuerURL":  h.issuerURL,
+	})
 }
 
 func (h *Handler) handleConsolePage(w http.ResponseWriter, _ *http.Request) {

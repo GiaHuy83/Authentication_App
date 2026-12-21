@@ -309,6 +309,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <h1>{{.IssuerName}} <span class="pill">Console</span></h1>
   </div>
   <div class="row">
+    <a href="/docs" class="btn secondary sm">Docs &amp; Guide</a>
     <select id="orgSwitcher" style="display:none;width:auto;padding:0.35rem 0.65rem;font-size:0.8rem" onchange="onSwitchOrg()"></select>
     <span id="authStatus" class="pill">Locked</span>
     <button id="lockBtn" class="btn secondary sm" style="display:none" onclick="lockConsole()">Lock</button>

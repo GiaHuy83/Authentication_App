@@ -246,6 +246,7 @@ func main() {
 		http.Redirect(w, r, "/console", http.StatusFound)
 	})
 	rootMux.Handle("GET /metrics", metrics.Handler())
+	rootMux.Handle("/docs", consoleHandler)
 	rootMux.Handle("/console", consoleHandler)
 	rootMux.Handle("/console/", consoleHandler)
 	rootMux.Handle("/", oidcHandler)
