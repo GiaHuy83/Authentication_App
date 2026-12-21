@@ -85,8 +85,8 @@ func main() {
 
 	// Seed built-in Public PKCE client for the Developer Console OIDC Playground.
 	_ = store.CreateClient(ctx, domain.Client{
-		ID:           "dex-playground",
-		Name:         "Dex OIDC Playground",
+		ID:           "aegis-playground",
+		Name:         "Aegis OIDC Playground",
 		Public:       true,
 		RedirectURIs: []string{cfg.Issuer + "/console/callback"},
 	})

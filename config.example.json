@@ -3,7 +3,7 @@
   "listen_addr": "127.0.0.1:5556",
   "admin_listen_addr": "127.0.0.1:5557",
   "admin_token": "dev-admin-token",
-  "frontend_name": "Dex Auth App",
+  "frontend_name": "Aegis Auth",
   "skip_approval_screen": false,
   "enable_password_db": true,
   "enable_mock_idp": true,
@@ -21,7 +21,7 @@
       "addr": "127.0.0.1:6379",
       "password": "",
       "db": 0,
-      "key_prefix": "dex:"
+      "key_prefix": "aegis:"
     }
   },
   "expiry": {

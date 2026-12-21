@@ -78,7 +78,7 @@ func Default() Config {
 		ListenAddr:       "127.0.0.1:5556",
 		AdminListenAddr:  "127.0.0.1:5557",
 		AdminToken:       "dev-admin-token",
-		FrontendName:     "Dex Auth App",
+		FrontendName:     "Aegis Auth",
 		SkipApproval:     false,
 		EnablePasswordDB: true,
 		EnableMockIdP:    true,
@@ -94,7 +94,7 @@ func Default() Config {
 			Type: "memory",
 			Redis: redisrevocation.Config{
 				Addr:      "127.0.0.1:6379",
-				KeyPrefix: "dex:",
+				KeyPrefix: "aegis:",
 			},
 		},
 		Expiry: ExpiryConfig{

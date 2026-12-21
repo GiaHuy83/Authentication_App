@@ -7,51 +7,351 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{.IssuerName}} — Developer Console</title>
+  <title>{{.IssuerName}} — Identity Console</title>
   <style>
-    :root { --bg:#0b1020; --card:#131b31; --border:#233052; --text:#e5e7eb; --muted:#94a3b8; --accent:#3b82f6; --accent2:#10b981; --danger:#ef4444; }
+    :root {
+      --bg: #050811;
+      --surface: rgba(13, 20, 36, 0.74);
+      --surface-solid: #0d1424;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-hi: rgba(129, 140, 248, 0.4);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-2: #06b6d4;
+      --emerald: #10b981;
+      --danger: #f43f5e;
+    }
     * { box-sizing: border-box; }
-    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
-    header { display:flex; align-items:center; justify-content:space-between; padding:1rem 1.5rem; background:var(--card); border-bottom:1px solid var(--border); }
-    header h1 { margin:0; font-size:1.1rem; display:flex; align-items:center; gap:.5rem; }
-    .badge { font-size:.72rem; background:#1e293b; color:#93c5fd; padding:.2rem .55rem; border-radius:999px; border:1px solid #334155; }
-    main { max-width:1080px; margin:1.5rem auto; padding:0 1rem 3rem; }
-    .tabs { display:flex; gap:.5rem; margin-bottom:1.25rem; flex-wrap:wrap; }
-    .tab { padding:.55rem 1rem; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--muted); cursor:pointer; font-weight:600; font-size:.9rem; }
-    .tab.active { background:var(--accent); color:#fff; border-color:var(--accent); }
-    .panel { display:none; }
-    .panel.active { display:block; }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem; margin-bottom:1.25rem; }
-    .card h2 { margin:0 0 .75rem; font-size:1rem; }
-    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:1rem; }
-    label { display:block; font-size:.82rem; color:var(--muted); margin:.6rem 0 .25rem; }
-    input, textarea, select { width:100%; padding:.6rem .75rem; border-radius:8px; border:1px solid var(--border); background:#0d1426; color:var(--text); font-size:.9rem; }
-    textarea { min-height:74px; font-family:ui-monospace, monospace; }
-    .row { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
-    .btn { padding:.55rem .95rem; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; font-weight:600; cursor:pointer; font-size:.88rem; }
-    .btn.secondary { background:#1e293b; border-color:#334155; color:var(--text); }
-    .btn.green { background:var(--accent2); border-color:var(--accent2); color:#042f2e; }
-    .btn.danger { background:var(--danger); border-color:var(--danger); color:#fff; }
-    .btn.sm { padding:.35rem .65rem; font-size:.78rem; }
-    table { width:100%; border-collapse:collapse; font-size:.86rem; }
-    th, td { text-align:left; padding:.6rem .5rem; border-bottom:1px solid var(--border); vertical-align:top; }
-    th { color:var(--muted); font-weight:600; }
-    code, pre { font-family:ui-monospace, Consolas, monospace; font-size:.82rem; }
-    pre { background:#090e1c; border:1px solid var(--border); border-radius:8px; padding:.85rem; overflow:auto; max-height:320px; color:#cbd5e1; margin:.5rem 0 0; }
-    .ep { display:flex; justify-content:space-between; align-items:center; gap:.5rem; padding:.5rem .7rem; background:#0d1426; border:1px solid var(--border); border-radius:8px; margin-bottom:.5rem; }
-    .ep span { font-size:.8rem; color:var(--muted); min-width:120px; }
-    .ep code { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#93c5fd; }
-    .msg { padding:.65rem .85rem; border-radius:8px; margin-bottom:1rem; font-size:.88rem; display:none; }
-    .msg.ok { display:block; background:#064e3b; border:1px solid #10b981; color:#d1fae5; }
-    .msg.err { display:block; background:#450a0a; border:1px solid #ef4444; color:#fecaca; }
-    .auth-gate { max-width:420px; margin:4rem auto; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+      position: relative;
+    }
+    /* Cinematic aurora backdrop + subtle dot grid */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(55% 45% at 15% 10%, rgba(99, 102, 241, 0.22), transparent 65%),
+        radial-gradient(45% 45% at 88% 18%, rgba(6, 182, 212, 0.16), transparent 65%),
+        radial-gradient(50% 50% at 50% 95%, rgba(139, 92, 246, 0.14), transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+      background-size: 28px 28px;
+      mask-image: radial-gradient(ellipse at top, black 30%, transparent 80%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(12px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes pulseDot {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6); }
+      50%      { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+    }
+
+    /* Frosted Topbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.9rem 1.75rem;
+      background: rgba(7, 11, 22, 0.72);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid;
+      place-items: center;
+      box-shadow: 0 6px 20px rgba(99, 102, 241, 0.35);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 0.28rem 0.68rem;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+    }
+    .pill.live {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      animation: pulseDot 2s infinite;
+    }
+
+    main {
+      position: relative;
+      z-index: 1;
+      max-width: 1140px;
+      margin: 2rem auto;
+      padding: 0 1.25rem 4rem;
+    }
+
+    /* Hero Banner */
+    .hero {
+      margin-bottom: 1.75rem;
+      animation: fadeUp 0.4s ease both;
+    }
+    .hero h2 {
+      margin: 0 0 0.35rem;
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      background: linear-gradient(180deg, #ffffff 25%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      margin: 0;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    /* Navigation Tabs */
+    .tabs {
+      display: inline-flex;
+      gap: 0.35rem;
+      padding: 0.35rem;
+      margin-bottom: 1.5rem;
+      border-radius: 14px;
+      background: rgba(13, 20, 36, 0.8);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+      flex-wrap: wrap;
+    }
+    .tab {
+      padding: 0.55rem 1.05rem;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.86rem;
+      transition: all 0.18s ease;
+    }
+    .tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+    .tab.active {
+      background: linear-gradient(135deg, rgba(99, 102, 241, 0.9), rgba(79, 70, 229, 0.9));
+      color: #ffffff;
+      box-shadow: 0 6px 18px rgba(79, 70, 229, 0.35);
+    }
+
+    .panel { display: none; animation: fadeUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .panel.active { display: block; }
+
+    /* Glass Cards */
+    .card {
+      background: var(--surface);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 1.5rem;
+      margin-bottom: 1.25rem;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    }
+    .card h3 {
+      margin: 0 0 0.85rem;
+      font-size: 1.02rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1.25rem;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.15rem 1.25rem;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .stat-label { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .stat-val { font-size: 1.55rem; font-weight: 700; margin-top: 0.3rem; color: #ffffff; }
+
+    /* Form Controls */
+    label {
+      display: block;
+      font-size: 0.79rem;
+      font-weight: 600;
+      color: #cbd5e1;
+      margin: 0.75rem 0 0.32rem;
+    }
+    input, textarea, select {
+      width: 100%;
+      padding: 0.68rem 0.85rem;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: rgba(5, 8, 17, 0.72);
+      color: var(--text);
+      font-size: 0.9rem;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    input:focus, textarea:focus, select:focus {
+      border-color: var(--border-hi);
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
+    }
+    textarea { min-height: 78px; font-family: ui-monospace, Consolas, monospace; font-size: 0.84rem; }
+
+    .row { display: flex; gap: 0.55rem; align-items: center; flex-wrap: wrap; }
+
+    /* Buttons */
+    .btn {
+      padding: 0.62rem 1.05rem;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: linear-gradient(135deg, var(--accent), #4f46e5);
+      color: #ffffff;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.86rem;
+      transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.2s ease;
+      box-shadow: 0 6px 20px rgba(79, 70, 229, 0.3);
+    }
+    .btn:hover { transform: translateY(-1px); filter: brightness(1.08); }
+    .btn.secondary {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--border);
+      color: #e2e8f0;
+      box-shadow: none;
+    }
+    .btn.secondary:hover { background: rgba(255, 255, 255, 0.1); border-color: var(--border-hi); }
+    .btn.emerald {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #ffffff;
+      box-shadow: 0 6px 20px rgba(16, 185, 129, 0.3);
+    }
+    .btn.danger {
+      background: rgba(244, 63, 94, 0.15);
+      border-color: rgba(244, 63, 94, 0.4);
+      color: #fda4af;
+      box-shadow: none;
+    }
+    .btn.danger:hover { background: rgba(244, 63, 94, 0.28); color: #fff; }
+    .btn.sm { padding: 0.38rem 0.72rem; font-size: 0.77rem; border-radius: 8px; }
+
+    /* Tables */
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 0.72rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+
+    code, pre { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; }
+    pre {
+      background: rgba(4, 7, 15, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem;
+      overflow: auto;
+      max-height: 340px;
+      color: #a5f3fc;
+      margin: 0.55rem 0 0;
+      line-height: 1.5;
+    }
+    .ep {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.6rem 0.85rem;
+      background: rgba(5, 8, 17, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      margin-bottom: 0.55rem;
+    }
+    .ep span { font-size: 0.78rem; font-weight: 600; color: var(--muted); min-width: 115px; }
+    .ep code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #93c5fd; }
+
+    /* Toast */
+    .msg {
+      position: fixed;
+      bottom: 1.5rem;
+      right: 1.5rem;
+      z-index: 50;
+      padding: 0.8rem 1.15rem;
+      border-radius: 12px;
+      font-size: 0.86rem;
+      font-weight: 500;
+      backdrop-filter: blur(16px);
+      display: none;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+      animation: fadeUp 0.25s ease both;
+    }
+    .msg.ok { display: block; background: rgba(6, 78, 59, 0.9); border: 1px solid rgba(16, 185, 129, 0.5); color: #d1fae5; }
+    .msg.err { display: block; background: rgba(76, 5, 25, 0.92); border: 1px solid rgba(244, 63, 94, 0.5); color: #fecdd3; }
+
+    .auth-gate { max-width: 440px; margin: 4.5rem auto; text-align: left; }
   </style>
 </head>
 <body>
 <header>
-  <h1>{{.IssuerName}} <span class="badge">Developer Console</span></h1>
+  <div class="brand">
+    <div class="brand-icon">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <path d="M9 12l2 2 4-4"/>
+      </svg>
+    </div>
+    <h1>{{.IssuerName}} <span class="pill">Identity Console</span></h1>
+  </div>
   <div class="row">
-    <span id="authStatus" class="badge">Locked</span>
+    <span id="authStatus" class="pill">Locked</span>
     <button id="lockBtn" class="btn secondary sm" style="display:none" onclick="lockConsole()">Lock</button>
   </div>
 </header>
@@ -61,20 +361,27 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 
   <!-- Admin Token Unlock Gate -->
   <div id="gate" class="card auth-gate">
-    <h2>Unlock Developer Console</h2>
-    <p style="color:var(--muted);font-size:.88rem;margin-top:0">Enter your <code>ADMIN_TOKEN</code> (default dev: <code>dev-admin-token</code>) to manage OAuth2 clients, users, and sessions, or jump straight to the OIDC Playground.</p>
+    <h3 style="font-size:1.3rem;margin-bottom:0.4rem">Unlock Identity Console</h3>
+    <p style="color:var(--muted);font-size:0.88rem;line-height:1.5;margin-top:0">
+      Enter your <code>ADMIN_TOKEN</code> to manage OAuth2 clients, upstream IdPs (Google, GitHub, Facebook), users, and active sessions &mdash; or launch the interactive OIDC Playground.
+    </p>
     <label for="tokenInput">Admin Bearer Token</label>
-    <input id="tokenInput" type="password" placeholder="dev-admin-token">
-    <div class="row" style="margin-top:1rem">
-      <button class="btn" onclick="unlockConsole()">Unlock Admin Console</button>
-      <button class="btn secondary" onclick="openPlaygroundOnly()">Open Playground Only</button>
+    <input id="tokenInput" type="password" placeholder="dev-admin-token" onkeydown="if(event.key==='Enter')unlockConsole()">
+    <div class="row" style="margin-top:1.15rem">
+      <button class="btn" style="flex:1" onclick="unlockConsole()">Unlock Console &rarr;</button>
+      <button class="btn secondary" onclick="openPlaygroundOnly()">Playground Only</button>
     </div>
   </div>
 
-  <!-- Main Console Workspace -->
+  <!-- Main Workspace -->
   <div id="workspace" style="display:none">
+    <div class="hero">
+      <h2>Unified Identity &amp; Access Control</h2>
+      <p>Federated OIDC / OAuth 2.0 broker with RS256 key rotation, PKCE, Device Flow, and instant Redis token revocation.</p>
+    </div>
+
     <div class="tabs">
-      <button class="tab active" data-tab="overview" onclick="switchTab('overview')">Overview &amp; Endpoints</button>
+      <button class="tab active" data-tab="overview" onclick="switchTab('overview')">Overview</button>
       <button class="tab" data-tab="clients" onclick="switchTab('clients')">OAuth2 Clients</button>
       <button class="tab" data-tab="connectors" onclick="switchTab('connectors')">Connectors (IdPs)</button>
       <button class="tab" data-tab="users" onclick="switchTab('users')">Users &amp; Sessions</button>
@@ -83,9 +390,16 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 
     <!-- TAB 1: Overview -->
     <section id="tab-overview" class="panel active">
+      <div class="stats">
+        <div class="stat"><div class="stat-label">Registered Clients</div><div id="statClients" class="stat-val">&mdash;</div></div>
+        <div class="stat"><div class="stat-label">Active Connectors</div><div id="statConnectors" class="stat-val">&mdash;</div></div>
+        <div class="stat"><div class="stat-label">Local Users</div><div id="statUsers" class="stat-val">&mdash;</div></div>
+        <div class="stat"><div class="stat-label">Active Sessions</div><div id="statSessions" class="stat-val">&mdash;</div></div>
+      </div>
+
       <div class="card">
-        <h2>OIDC / OAuth 2.0 Integration Endpoints</h2>
-        <p style="color:var(--muted);font-size:.86rem;margin-top:0">Copy these URLs into any OIDC client library (NextAuth, Auth.js, Spring Security, Keycloak, Kubernetes, Go, Python...).</p>
+        <h3>OIDC / OAuth 2.0 Discovery Endpoints</h3>
+        <p style="color:var(--muted);font-size:0.86rem;margin-top:0">Plug these URLs directly into NextAuth, Auth.js, Spring Security, Kubernetes, Go, Python, or any OIDC client.</p>
         <div id="endpointList"></div>
       </div>
     </section>
@@ -94,30 +408,30 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <section id="tab-clients" class="panel">
       <div class="grid">
         <div class="card">
-          <h2>Register New OAuth2 Client</h2>
-          <label>Client Name</label>
-          <input id="cName" placeholder="My Next.js App">
-          <label>Client ID (optional — auto-generated if empty)</label>
-          <input id="cID" placeholder="my-nextjs-app">
+          <h3>Register OAuth2 Client</h3>
+          <label>Application Name</label>
+          <input id="cName" placeholder="My Web App">
+          <label>Client ID (optional &mdash; auto-generated if empty)</label>
+          <input id="cID" placeholder="my-web-app">
           <label>Redirect URIs (one per line)</label>
           <textarea id="cRedirects" placeholder="https://myapp.com/api/auth/callback&#10;http://localhost:3000/callback"></textarea>
-          <label class="row" style="margin-top:.75rem;cursor:pointer">
-            <input id="cPublic" type="checkbox" style="width:auto"> Public Client (SPA / Mobile / CLI — uses PKCE, no secret)
+          <label class="row" style="margin-top:0.85rem;cursor:pointer">
+            <input id="cPublic" type="checkbox" style="width:auto"> Public Client (SPA / Mobile / CLI &mdash; PKCE, no secret)
           </label>
-          <div style="margin-top:1rem">
+          <div style="margin-top:1.1rem">
             <button class="btn" onclick="createClient()">Create Client</button>
           </div>
           <pre id="createdClientOut" style="display:none"></pre>
         </div>
 
         <div class="card">
-          <div class="row" style="justify-content:space-between">
-            <h2 style="margin:0">Registered Clients</h2>
+          <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+            <h3 style="margin:0">Registered Clients</h3>
             <button class="btn secondary sm" onclick="loadClients()">Refresh</button>
           </div>
-          <div style="overflow:auto;margin-top:.75rem">
+          <div style="overflow:auto">
             <table>
-              <thead><tr><th>ID / Name</th><th>Type</th><th>Redirect URIs</th><th></th></tr></thead>
+              <thead><tr><th>Client</th><th>Mode</th><th>Redirect URIs</th><th></th></tr></thead>
               <tbody id="clientsTable"></tbody>
             </table>
           </div>
@@ -125,13 +439,13 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- TAB 2B: Connectors (Google / GitHub / Facebook / OIDC) -->
+    <!-- TAB 2B: Connectors -->
     <section id="tab-connectors" class="panel">
       <div class="grid">
         <div class="card">
-          <h2>Add Upstream Identity Provider</h2>
-          <p style="color:var(--muted);font-size:.82rem;margin-top:0">Hot-reloads immediately &amp; persists in PostgreSQL (when <code>DATABASE_URL</code> is set). Copy Callback URL into your provider console:</p>
-          <div class="ep" style="margin-bottom:.75rem"><span>Callback URL</span><code id="connCallbackHint"></code><button class="btn secondary sm" onclick="copyText(ISSUER + '/callback')">Copy</button></div>
+          <h3>Connect Identity Provider</h3>
+          <p style="color:var(--muted);font-size:0.82rem;margin-top:0">Activates immediately without restart &amp; persists to PostgreSQL when <code>DATABASE_URL</code> is configured.</p>
+          <div class="ep" style="margin-bottom:0.85rem"><span>Callback URL</span><code id="connCallbackHint"></code><button class="btn secondary sm" onclick="copyText(ISSUER + '/callback')">Copy</button></div>
           <label>Provider Type</label>
           <select id="connType" onchange="onConnTypeChange()">
             <option value="google">Google (OIDC Auto-Discovery)</option>
@@ -152,23 +466,23 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
           <label>Client Secret</label>
           <input id="connClientSecret" type="password" placeholder="paste provider client_secret">
           <div id="connOrgsWrap" style="display:none">
-            <label class="row" style="margin-top:.75rem;cursor:pointer">
-              <input id="connLoadOrgs" type="checkbox" style="width:auto"> Load GitHub Organizations into <code>groups</code> claim
+            <label class="row" style="margin-top:0.85rem;cursor:pointer">
+              <input id="connLoadOrgs" type="checkbox" style="width:auto"> Map GitHub Organizations into <code>groups</code> claim
             </label>
           </div>
-          <div style="margin-top:1rem">
+          <div style="margin-top:1.1rem">
             <button class="btn" onclick="createConnector()">Save &amp; Activate Connector</button>
           </div>
         </div>
 
         <div class="card">
-          <div class="row" style="justify-content:space-between">
-            <h2 style="margin:0">Active Connectors</h2>
+          <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+            <h3 style="margin:0">Active Connectors</h3>
             <button class="btn secondary sm" onclick="loadConnectors()">Refresh</button>
           </div>
-          <div style="overflow:auto;margin-top:.75rem">
+          <div style="overflow:auto">
             <table>
-              <thead><tr><th>ID / Name</th><th>Type</th><th>Source</th><th></th></tr></thead>
+              <thead><tr><th>Provider</th><th>Type</th><th>Storage</th><th></th></tr></thead>
               <tbody id="connectorsTable"></tbody>
             </table>
           </div>
@@ -180,47 +494,47 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <section id="tab-users" class="panel">
       <div class="grid">
         <div class="card">
-          <h2>Create Local User</h2>
+          <h3>Create Local User</h3>
           <label>Email</label>
           <input id="uEmail" placeholder="dev@company.com">
-          <label>Username</label>
+          <label>Display Name</label>
           <input id="uName" placeholder="Dev User">
           <label>Password</label>
           <input id="uPass" type="password" placeholder="StrongPassword123!">
-          <div style="margin-top:1rem"><button class="btn" onclick="createUser()">Create User</button></div>
+          <div style="margin-top:1.1rem"><button class="btn" onclick="createUser()">Create User</button></div>
         </div>
 
         <div class="card">
-          <h2>Manual JWT Blacklist (Redis)</h2>
+          <h3>Manual JWT Blacklist (Redis)</h3>
           <label>JWT ID (<code>jti</code>)</label>
           <input id="blJti" placeholder="paste jti from decoded token">
           <label>TTL (seconds)</label>
           <input id="blTTL" type="number" value="3600">
-          <div style="margin-top:1rem"><button class="btn danger" onclick="blacklistJTI()">Blacklist JWT</button></div>
+          <div style="margin-top:1.1rem"><button class="btn danger" onclick="blacklistJTI()">Blacklist JWT</button></div>
         </div>
       </div>
 
       <div class="card">
-        <div class="row" style="justify-content:space-between">
-          <h2 style="margin:0">Local Users</h2>
+        <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+          <h3 style="margin:0">Local Users</h3>
           <button class="btn secondary sm" onclick="loadUsers()">Refresh</button>
         </div>
-        <div style="overflow:auto;margin-top:.75rem">
+        <div style="overflow:auto">
           <table>
-            <thead><tr><th>Email</th><th>Username</th><th>User ID</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Email</th><th>Name</th><th>User ID</th><th>Actions</th></tr></thead>
             <tbody id="usersTable"></tbody>
           </table>
         </div>
       </div>
 
       <div class="card">
-        <div class="row" style="justify-content:space-between">
-          <h2 style="margin:0">Active Refresh Token Sessions</h2>
+        <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+          <h3 style="margin:0">Active Refresh Token Sessions</h3>
           <button class="btn secondary sm" onclick="loadSessions()">Refresh</button>
         </div>
-        <div style="overflow:auto;margin-top:.75rem">
+        <div style="overflow:auto">
           <table>
-            <thead><tr><th>Token ID</th><th>Client</th><th>User / Email</th><th>Connector</th><th></th></tr></thead>
+            <thead><tr><th>Session ID</th><th>Client</th><th>User / Email</th><th>Provider</th><th></th></tr></thead>
             <tbody id="sessionsTable"></tbody>
           </table>
         </div>
@@ -230,26 +544,26 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
     <!-- TAB 4: OIDC Playground -->
     <section id="tab-playground" class="panel">
       <div class="card">
-        <h2>Interactive OIDC + PKCE (S256) Playground</h2>
-        <p style="color:var(--muted);font-size:.86rem;margin-top:0">Test the full end-user login flow right in your browser using the built-in public PKCE client <code>dex-playground</code>.</p>
+        <h3>Interactive OIDC + PKCE (S256) Playground</h3>
+        <p style="color:var(--muted);font-size:0.86rem;margin-top:0">Run a real end-to-end Authorization Code + PKCE S256 login flow right in your browser using <code>aegis-playground</code>.</p>
         <div class="row">
-          <input id="pgScopes" value="openid email profile groups offline_access" style="max-width:420px">
-          <button class="btn green" onclick="startPlaygroundLogin()">1-Click Test Login (PKCE S256)</button>
+          <input id="pgScopes" value="openid email profile groups offline_access" style="max-width:440px">
+          <button class="btn emerald" onclick="startPlaygroundLogin()">Launch PKCE Login &rarr;</button>
         </div>
       </div>
 
       <div id="pgResultCard" class="card" style="display:none">
-        <h2>Live Tokens &amp; Actions</h2>
-        <div class="row" style="margin-bottom:.75rem">
+        <h3>Live Token Inspector &amp; Actions</h3>
+        <div class="row" style="margin-bottom:0.9rem">
           <button class="btn secondary sm" onclick="pgCallUserInfo()">GET /userinfo</button>
           <button class="btn secondary sm" onclick="pgCallIntrospect()">POST /introspect</button>
-          <button class="btn secondary sm" onclick="pgRefresh()">Refresh Token</button>
-          <button class="btn danger sm" onclick="pgRevokeAccess()">POST /revoke (Access JWT)</button>
+          <button class="btn secondary sm" onclick="pgRefresh()">Rotate Refresh Token</button>
+          <button class="btn danger sm" onclick="pgRevokeAccess()">POST /revoke (Blacklist JWT)</button>
           <button class="btn danger sm" onclick="pgLogoutAll()">POST /logout (All Devices)</button>
         </div>
         <label>Decoded ID Token Claims</label>
         <pre id="pgDecodedID"></pre>
-        <label>Action Response / Raw Token Output</label>
+        <label>Action Response / Raw Payload</label>
         <pre id="pgActionOut"></pre>
       </div>
     </section>
@@ -258,14 +572,14 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 
 <script>
 const ISSUER = {{.IssuerURL}} || window.location.origin;
-let adminToken = sessionStorage.getItem("dex_admin_token") || "";
-let pgTokens = JSON.parse(sessionStorage.getItem("dex_pg_tokens") || "null");
+let adminToken = sessionStorage.getItem("aegis_admin_token") || "";
+let pgTokens = JSON.parse(sessionStorage.getItem("aegis_pg_tokens") || "null");
 
 function toast(msg, isErr) {
   const el = document.getElementById("toast");
   el.textContent = msg;
   el.className = "msg " + (isErr ? "err" : "ok");
-  setTimeout(() => { el.className = "msg"; }, 4500);
+  setTimeout(() => { el.className = "msg"; }, 4200);
 }
 
 async function api(path, opts = {}) {
@@ -282,7 +596,7 @@ async function unlockConsole() {
   adminToken = document.getElementById("tokenInput").value.trim();
   try {
     await api("/version");
-    sessionStorage.setItem("dex_admin_token", adminToken);
+    sessionStorage.setItem("aegis_admin_token", adminToken);
     enterWorkspace(true);
     toast("Console unlocked", false);
   } catch (e) {
@@ -298,17 +612,26 @@ function openPlaygroundOnly() {
 
 function lockConsole() {
   adminToken = "";
-  sessionStorage.removeItem("dex_admin_token");
+  sessionStorage.removeItem("aegis_admin_token");
   document.getElementById("workspace").style.display = "none";
   document.getElementById("gate").style.display = "block";
-  document.getElementById("authStatus").textContent = "Locked";
+  const st = document.getElementById("authStatus");
+  st.className = "pill";
+  st.textContent = "Locked";
   document.getElementById("lockBtn").style.display = "none";
 }
 
 function enterWorkspace(unlocked) {
   document.getElementById("gate").style.display = "none";
   document.getElementById("workspace").style.display = "block";
-  document.getElementById("authStatus").textContent = unlocked ? "Admin Unlocked" : "Playground Mode";
+  const st = document.getElementById("authStatus");
+  if (unlocked) {
+    st.className = "pill live";
+    st.innerHTML = '<span class="dot"></span> Admin Active';
+  } else {
+    st.className = "pill";
+    st.textContent = "Playground Mode";
+  }
   document.getElementById("lockBtn").style.display = "inline-block";
   renderEndpoints();
   if (unlocked) {
@@ -346,19 +669,21 @@ function renderEndpoints() {
 }
 
 function copyText(txt) {
-  navigator.clipboard.writeText(txt).then(() => toast("Copied: " + txt, false));
+  navigator.clipboard.writeText(txt).then(() => toast("Copied to clipboard", false));
 }
 
 async function loadClients() {
   try {
     const data = await api("/clients");
-    const rows = (data.clients || []).map(c =>
-      '<tr><td><strong>' + esc(c.id) + '</strong><br><span style="color:var(--muted)">' + esc(c.name) + '</span></td>' +
-      '<td>' + (c.public ? '<span class="badge">Public/PKCE</span>' : '<span class="badge">Confidential</span>') + '</td>' +
+    const list = data.clients || [];
+    document.getElementById("statClients").textContent = list.length;
+    const rows = list.map(c =>
+      '<tr><td><strong>' + esc(c.id) + '</strong><br><span style="color:var(--muted);font-size:.8rem">' + esc(c.name) + '</span></td>' +
+      '<td>' + (c.public ? '<span class="pill">Public / PKCE</span>' : '<span class="pill">Confidential</span>') + '</td>' +
       '<td><code>' + esc((c.redirect_uris || []).join("\n")) + '</code></td>' +
       '<td><button class="btn danger sm" onclick="deleteClient(\'' + esc(c.id) + '\')">Delete</button></td></tr>'
     ).join("");
-    document.getElementById("clientsTable").innerHTML = rows || '<tr><td colspan="4" style="color:var(--muted)">No clients</td></tr>';
+    document.getElementById("clientsTable").innerHTML = rows || '<tr><td colspan="4" style="color:var(--muted)">No clients registered</td></tr>';
   } catch (e) { toast(e.message, true); }
 }
 
@@ -403,10 +728,12 @@ function onConnTypeChange() {
 async function loadConnectors() {
   try {
     const data = await api("/connectors");
-    const rows = (data.connectors || []).map(c =>
-      '<tr><td><strong>' + esc(c.id) + '</strong><br><span style="color:var(--muted)">' + esc(c.name) + '</span></td>' +
-      '<td><span class="badge">' + esc(c.type) + '</span></td>' +
-      '<td>' + (c.persistent ? '<span class="badge" style="color:#6ee7b7">Saved in DB</span>' : '<span class="badge">Static</span>') + '</td>' +
+    const list = data.connectors || [];
+    document.getElementById("statConnectors").textContent = list.length;
+    const rows = list.map(c =>
+      '<tr><td><strong>' + esc(c.id) + '</strong><br><span style="color:var(--muted);font-size:.8rem">' + esc(c.name) + '</span></td>' +
+      '<td><span class="pill">' + esc(c.type) + '</span></td>' +
+      '<td>' + (c.persistent ? '<span class="pill live">Persisted</span>' : '<span class="pill">Static</span>') + '</td>' +
       '<td>' + (c.persistent ? '<button class="btn danger sm" onclick="deleteConnector(\'' + esc(c.id) + '\')">Delete</button>' : '') + '</td></tr>'
     ).join("");
     document.getElementById("connectorsTable").innerHTML = rows || '<tr><td colspan="4" style="color:var(--muted)">No connectors</td></tr>';
@@ -429,7 +756,7 @@ async function createConnector() {
       method: "POST",
       body: JSON.stringify({ type, id, name, config: cfg })
     });
-    toast("Connector activated & saved: " + created.id, false);
+    toast("Connector activated: " + created.id, false);
     document.getElementById("connClientID").value = "";
     document.getElementById("connClientSecret").value = "";
     loadConnectors();
@@ -447,7 +774,9 @@ async function deleteConnector(id) {
 async function loadUsers() {
   try {
     const data = await api("/passwords");
-    const rows = (data.passwords || []).map(u =>
+    const list = data.passwords || [];
+    document.getElementById("statUsers").textContent = list.length;
+    const rows = list.map(u =>
       '<tr><td>' + esc(u.email) + '</td><td>' + esc(u.username) + '</td><td><code>' + esc(u.user_id) + '</code></td>' +
       '<td class="row"><button class="btn danger sm" onclick="revokeAllUser(\'' + esc(u.user_id) + '\')">Global Logout</button>' +
       '<button class="btn secondary sm" onclick="deleteUser(\'' + esc(u.email) + '\')">Delete</button></td></tr>'
@@ -482,8 +811,10 @@ async function deleteUser(email) {
 async function loadSessions() {
   try {
     const data = await api("/refresh-tokens");
-    const rows = (data.refresh_tokens || []).map(s =>
-      '<tr><td><code>' + esc(s.id) + '</code></td><td>' + esc(s.client_id) + '</td><td>' + esc(s.email || s.user_id) + '</td><td>' + esc(s.connector_id) + '</td>' +
+    const list = data.refresh_tokens || [];
+    document.getElementById("statSessions").textContent = list.length;
+    const rows = list.map(s =>
+      '<tr><td><code>' + esc(s.id) + '</code></td><td>' + esc(s.client_id) + '</td><td>' + esc(s.email || s.user_id) + '</td><td><span class="pill">' + esc(s.connector_id) + '</span></td>' +
       '<td><button class="btn danger sm" onclick="revokeSession(\'' + esc(s.id) + '\')">Revoke</button></td></tr>'
     ).join("");
     document.getElementById("sessionsTable").innerHTML = rows || '<tr><td colspan="5" style="color:var(--muted)">No active refresh tokens</td></tr>';
@@ -493,7 +824,7 @@ async function loadSessions() {
 async function revokeSession(id) {
   try {
     await api("/refresh-tokens/" + encodeURIComponent(id), { method: "DELETE" });
-    toast("Revoked refresh token " + id, false);
+    toast("Revoked session " + id, false);
     loadSessions();
   } catch (e) { toast(e.message, true); }
 }
@@ -501,7 +832,7 @@ async function revokeSession(id) {
 async function revokeAllUser(uid) {
   try {
     const res = await api("/users/" + encodeURIComponent(uid) + "/revoke-all", { method: "POST" });
-    toast("Global logout complete (" + res.revoked_refresh_tokens + " refresh tokens revoked)", false);
+    toast("Global logout complete (" + res.revoked_refresh_tokens + " sessions revoked)", false);
     loadSessions();
   } catch (e) { toast(e.message, true); }
 }
@@ -515,7 +846,7 @@ async function blacklistJTI() {
         ttl_seconds: parseInt(document.getElementById("blTTL").value || "3600", 10)
       })
     });
-    toast("JWT blacklisted in revocation store", false);
+    toast("JWT blacklisted", false);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -531,12 +862,12 @@ async function startPlaygroundLogin() {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   const challenge = b64url(digest);
   const state = b64url(crypto.getRandomValues(new Uint8Array(12)));
-  sessionStorage.setItem("dex_pg_verifier", verifier);
-  sessionStorage.setItem("dex_pg_state", state);
+  sessionStorage.setItem("aegis_pg_verifier", verifier);
+  sessionStorage.setItem("aegis_pg_state", state);
 
   const scopes = document.getElementById("pgScopes").value.trim() || "openid email profile";
   const params = new URLSearchParams({
-    client_id: "dex-playground",
+    client_id: "aegis-playground",
     redirect_uri: window.location.origin + "/console/callback",
     response_type: "code",
     scope: scopes,
@@ -557,25 +888,25 @@ function decodeJWT(jwt) {
 
 function showPlaygroundTokens(tok, extraOut) {
   pgTokens = tok;
-  sessionStorage.setItem("dex_pg_tokens", JSON.stringify(tok));
+  sessionStorage.setItem("aegis_pg_tokens", JSON.stringify(tok));
   document.getElementById("pgResultCard").style.display = "block";
   document.getElementById("pgDecodedID").textContent = JSON.stringify(decodeJWT(tok.id_token || tok.access_token || ""), null, 2);
   document.getElementById("pgActionOut").textContent = JSON.stringify(extraOut || tok, null, 2);
 }
 
 async function handlePendingPlaygroundCallback() {
-  const raw = sessionStorage.getItem("dex_pg_callback");
+  const raw = sessionStorage.getItem("aegis_pg_callback");
   if (!raw) return;
-  sessionStorage.removeItem("dex_pg_callback");
+  sessionStorage.removeItem("aegis_pg_callback");
   const cb = JSON.parse(raw);
   if (cb.error) {
     toast("OIDC error: " + cb.error + " " + (cb.error_description || ""), true);
     return;
   }
-  const verifier = sessionStorage.getItem("dex_pg_verifier") || "";
+  const verifier = sessionStorage.getItem("aegis_pg_verifier") || "";
   const body = new URLSearchParams({
     grant_type: "authorization_code",
-    client_id: "dex-playground",
+    client_id: "aegis-playground",
     code: cb.code,
     redirect_uri: window.location.origin + "/console/callback",
     code_verifier: verifier
@@ -596,14 +927,14 @@ async function pgCallUserInfo() {
 }
 
 async function pgCallIntrospect() {
-  const body = new URLSearchParams({ client_id: "dex-playground", token: pgTokens.access_token });
+  const body = new URLSearchParams({ client_id: "aegis-playground", token: pgTokens.access_token });
   const res = await fetch("/introspect", { method: "POST", body });
   document.getElementById("pgActionOut").textContent = "HTTP " + res.status + "\n" + JSON.stringify(await res.json(), null, 2);
 }
 
 async function pgRefresh() {
   if (!pgTokens.refresh_token) return toast("No refresh_token (include offline_access scope)", true);
-  const body = new URLSearchParams({ grant_type: "refresh_token", client_id: "dex-playground", refresh_token: pgTokens.refresh_token });
+  const body = new URLSearchParams({ grant_type: "refresh_token", client_id: "aegis-playground", refresh_token: pgTokens.refresh_token });
   const res = await fetch("/token", { method: "POST", body });
   const data = await res.json();
   if (res.ok) showPlaygroundTokens(data);
@@ -611,7 +942,7 @@ async function pgRefresh() {
 }
 
 async function pgRevokeAccess() {
-  const body = new URLSearchParams({ client_id: "dex-playground", token: pgTokens.access_token, token_type_hint: "access_token" });
+  const body = new URLSearchParams({ client_id: "aegis-playground", token: pgTokens.access_token, token_type_hint: "access_token" });
   const res = await fetch("/revoke", { method: "POST", body });
   document.getElementById("pgActionOut").textContent = "POST /revoke -> HTTP " + res.status + " (Access JWT blacklisted! Try /userinfo or /introspect now.)";
 }

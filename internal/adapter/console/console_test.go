@@ -23,13 +23,13 @@ func TestConsoleUIAndProtectedAPI(t *testing.T) {
 	}
 	adminSvc := service.NewAdminService(store, authSvc, "1.0.0-test")
 
-	h := console.NewHandler(adminSvc, "Dex Auth", "http://127.0.0.1:5556", "top-secret-admin")
+	h := console.NewHandler(adminSvc, "Aegis Auth", "http://127.0.0.1:5556", "top-secret-admin")
 
 	// 1. GET /console serves HTML page.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/console", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Developer Console") {
-		t.Fatalf("expected Developer Console HTML, got code=%d", rec.Code)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Identity Console") {
+		t.Fatalf("expected Identity Console HTML, got code=%d", rec.Code)
 	}
 
 	// 2. /console/api/version rejects missing token with 401.
@@ -51,7 +51,7 @@ func TestConsoleUIAndProtectedAPI(t *testing.T) {
 	// 4. GET /console/callback renders JS relay.
 	rec4 := httptest.NewRecorder()
 	h.ServeHTTP(rec4, httptest.NewRequest(http.MethodGet, "/console/callback?code=abc&state=xyz", nil))
-	if rec4.Code != http.StatusOK || !strings.Contains(rec4.Body.String(), "dex_pg_callback") {
+	if rec4.Code != http.StatusOK || !strings.Contains(rec4.Body.String(), "aegis_pg_callback") {
 		t.Fatalf("expected callback relay HTML, got code=%d", rec4.Code)
 	}
 

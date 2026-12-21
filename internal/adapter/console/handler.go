@@ -21,7 +21,7 @@ type Handler struct {
 // NewHandler creates the Developer Console HTTP handler.
 func NewHandler(adminSvc *service.AdminService, issuerName, issuerURL, adminToken string) *Handler {
 	if issuerName == "" {
-		issuerName = "Dex Auth"
+		issuerName = "Aegis Auth"
 	}
 	h := &Handler{
 		issuerName: issuerName,
@@ -78,9 +78,9 @@ var callbackTmpl = template.Must(template.New("cb").Parse(`<!DOCTYPE html>
     error: {{.Error}},
     error_description: {{.ErrorDescription}}
   };
-  sessionStorage.setItem("dex_pg_callback", JSON.stringify(data));
+  sessionStorage.setItem("aegis_pg_callback", JSON.stringify(data));
   window.location.replace("/console#playground");
 </script>
-<p>Redirecting back to Developer Console...</p>
+<p>Redirecting back to Identity Console...</p>
 </body>
 </html>`))

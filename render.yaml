@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: dex-auth-app
+    name: aegis-auth
     runtime: docker
     plan: free
     healthCheckPath: /healthz/ready

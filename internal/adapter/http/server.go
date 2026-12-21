@@ -27,7 +27,7 @@ type Server struct {
 // NewServer registers all OIDC/OAuth2 routes on a Go 1.22+ ServeMux.
 func NewServer(svc *service.AuthService, issuerName string) *Server {
 	if issuerName == "" {
-		issuerName = "Dex Auth"
+		issuerName = "Aegis Auth"
 	}
 	s := &Server{
 		svc:        svc,
