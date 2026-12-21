@@ -119,6 +119,11 @@ func (s *AuthService) RevokeToken(ctx context.Context, clientID, clientSecret, t
 				slog.String("client_id", client.ID),
 				slog.String("jti", jti),
 			)
+			s.webhooks.Emit("token.revoked", map[string]any{
+				"token_type": "jwt",
+				"client_id":  client.ID,
+				"jti":        jti,
+			})
 			return nil
 		}
 	}
@@ -290,6 +295,10 @@ func (s *AuthService) RevokeAllUserSessions(ctx context.Context, userID string) 
 		slog.String("user_id", userID),
 		slog.Int("revoked_refresh_tokens", revokedCount),
 	)
+	s.webhooks.Emit("session.global_logout", map[string]any{
+		"user_id":                userID,
+		"revoked_refresh_tokens": revokedCount,
+	})
 	return revokedCount, nil
 }
 

@@ -58,6 +58,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /revoke", s.handleRevoke)
 	s.mux.HandleFunc("POST /introspect", s.handleIntrospect)
 	s.mux.HandleFunc("POST /logout", s.handleLogout)
+	// Inbound Auth Verification Webhook (Nginx auth_request / Traefik ForwardAuth / App-to-App)
+	s.mux.HandleFunc("GET /webhook/verify", s.handleWebhookVerify)
+	s.mux.HandleFunc("POST /webhook/verify", s.handleWebhookVerify)
 	// RFC 8628 Device Flow
 	s.mux.HandleFunc("POST /device/code", s.handleDeviceCode)
 	s.mux.HandleFunc("GET /device", s.handleDeviceGet)
@@ -569,6 +572,144 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	s.tokensRevoked.Add(1)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "logged_out", "all_devices": allDevices})
+}
+
+// handleWebhookVerify is an inbound authentication & authorization webhook
+// compatible with Nginx auth_request, Traefik ForwardAuth, Kong, and direct app-to-app calls.
+func (s *Server) handleWebhookVerify(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	var bodyReq struct {
+		Token              string `json:"token"`
+		RequiredPermission string `json:"required_permission"`
+		RequiredScope      string `json:"required_scope"`
+		RequiredAudience   string `json:"required_audience"`
+	}
+	if r.Method == http.MethodPost && strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		_ = json.NewDecoder(r.Body).Decode(&bodyReq)
+	}
+
+	token := bodyReq.Token
+	if token == "" {
+		const prefix = "Bearer "
+		if hdr := r.Header.Get("Authorization"); strings.HasPrefix(hdr, prefix) {
+			token = strings.TrimSpace(strings.TrimPrefix(hdr, prefix))
+		}
+	}
+	if token == "" {
+		writeOAuthJSONError(w, domain.NewOAuthError(http.StatusUnauthorized, domain.ErrCodeInvalidRequest, "missing bearer token"))
+		return
+	}
+
+	claims, err := s.svc.VerifyActiveJWT(r.Context(), token)
+	if err != nil {
+		writeOAuthJSONError(w, domain.NewOAuthError(http.StatusUnauthorized, domain.ErrCodeInvalidGrant, err.Error()))
+		return
+	}
+
+	reqPerm := firstNonEmpty(bodyReq.RequiredPermission, r.URL.Query().Get("required_permission"), r.Header.Get("X-Required-Permission"))
+	reqScope := firstNonEmpty(bodyReq.RequiredScope, r.URL.Query().Get("required_scope"), r.Header.Get("X-Required-Scope"))
+	reqAud := firstNonEmpty(bodyReq.RequiredAudience, r.URL.Query().Get("required_audience"), r.Header.Get("X-Required-Audience"))
+
+	perms := extractStringSlice(claims["permissions"])
+	groups := extractStringSlice(claims["groups"])
+	scopeStr, _ := claims["scope"].(string)
+
+	if reqAud != "" && !claimAudContains(claims["aud"], reqAud) {
+		writeOAuthJSONError(w, domain.NewOAuthError(http.StatusForbidden, domain.ErrCodeAccessDenied, "token audience does not include "+reqAud))
+		return
+	}
+	if reqScope != "" && !stringFieldsContain(scopeStr, reqScope) {
+		writeOAuthJSONError(w, domain.NewOAuthError(http.StatusForbidden, domain.ErrCodeInvalidScope, "missing required scope: "+reqScope))
+		return
+	}
+	if reqPerm != "" && !sliceContains(perms, reqPerm) {
+		writeOAuthJSONError(w, domain.NewOAuthError(http.StatusForbidden, domain.ErrCodeAccessDenied, "missing required permission: "+reqPerm))
+		return
+	}
+
+	sub, _ := claims["sub"].(string)
+	uid, _ := claims["uid"].(string)
+	email, _ := claims["email"].(string)
+	clientID, _ := claims["client_id"].(string)
+
+	// Set standard ForwardAuth headers for reverse proxies (Nginx/Traefik/Envoy).
+	w.Header().Set("X-Auth-Subject", sub)
+	w.Header().Set("X-Auth-User-ID", uid)
+	w.Header().Set("X-Auth-Email", email)
+	w.Header().Set("X-Auth-Client-ID", clientID)
+	if len(groups) > 0 {
+		w.Header().Set("X-Auth-Groups", strings.Join(groups, ","))
+	}
+	if len(perms) > 0 {
+		w.Header().Set("X-Auth-Permissions", strings.Join(perms, ","))
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"authenticated": true,
+		"sub":           sub,
+		"user_id":       uid,
+		"email":         email,
+		"client_id":     clientID,
+		"scope":         scopeStr,
+		"groups":        groups,
+		"permissions":   perms,
+	})
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func extractStringSlice(raw any) []string {
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func sliceContains(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+func stringFieldsContain(spaceSeparated, target string) bool {
+	for _, f := range strings.Fields(spaceSeparated) {
+		if f == target {
+			return true
+		}
+	}
+	return false
+}
+
+func claimAudContains(aud any, target string) bool {
+	switch v := aud.(type) {
+	case string:
+		return v == target
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && s == target {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // --- response helpers ---

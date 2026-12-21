@@ -15,6 +15,7 @@ import (
 
 	"dex-auth/internal/adapter/connector"
 	memrevocation "dex-auth/internal/adapter/revocation/memory"
+	"dex-auth/internal/adapter/webhook"
 	"dex-auth/internal/crypto"
 	"dex-auth/internal/domain"
 	"dex-auth/internal/observability"
@@ -36,6 +37,7 @@ type Options struct {
 	RefreshTokenAbsoluteLife time.Duration
 	PasswordConnectorID      string // e.g. "local" to enable grant_type=password (ROPC)
 	Revocation               domain.RevocationStore
+	Webhooks                 *webhook.Dispatcher
 	Logger                   *slog.Logger
 	Now                      func() time.Time
 }
@@ -46,6 +48,7 @@ type AuthService struct {
 	store      domain.Storage
 	connectors *connector.Registry
 	revocation domain.RevocationStore
+	webhooks   *webhook.Dispatcher
 	logger     *slog.Logger
 	audit      *observability.AuditLogger
 }
@@ -86,12 +89,16 @@ func NewAuthService(ctx context.Context, opts Options, store domain.Storage, con
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	if opts.Webhooks == nil {
+		opts.Webhooks = webhook.NewDispatcher(nil, nil, opts.Logger)
+	}
 
 	svc := &AuthService{
 		opts:       opts,
 		store:      store,
 		connectors: connectors,
 		revocation: opts.Revocation,
+		webhooks:   opts.Webhooks,
 		logger:     opts.Logger,
 		audit:      observability.NewAuditLogger(opts.Logger),
 	}
@@ -317,6 +324,12 @@ func (s *AuthService) LoginWithPassword(ctx context.Context, authReqID, connID, 
 			slog.String("user_id", identity.UserID),
 			slog.String("email", identity.Email),
 		)
+		s.webhooks.Emit("auth.login.success", map[string]any{
+			"connector_id": connID,
+			"client_id":    req.ClientID,
+			"user_id":      identity.UserID,
+			"email":        identity.Email,
+		})
 	}
 	return err == nil, err
 }
@@ -492,6 +505,13 @@ func (s *AuthService) ExchangeAuthCode(ctx context.Context, in ExchangeCodeInput
 		slog.String("user_id", code.Claims.UserID),
 		slog.String("connector_id", code.ConnectorID),
 	)
+	s.webhooks.Emit("token.issued", map[string]any{
+		"grant_type":   "authorization_code",
+		"client_id":    client.ID,
+		"user_id":      code.Claims.UserID,
+		"email":        code.Claims.Email,
+		"connector_id": code.ConnectorID,
+	})
 	return resp, nil
 }
 

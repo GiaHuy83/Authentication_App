@@ -27,6 +27,7 @@ import (
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
 	"dex-auth/internal/adapter/storage/memory"
 	"dex-auth/internal/adapter/storage/sqlstore"
+	"dex-auth/internal/adapter/webhook"
 	"dex-auth/internal/config"
 	"dex-auth/internal/crypto"
 	"dex-auth/internal/domain"
@@ -201,6 +202,8 @@ func main() {
 		fatal(logger, "invalid refresh_token_lifetime duration", err)
 	}
 
+	webhookDispatcher := webhook.NewDispatcher(cfg.Webhooks, nil, logger)
+
 	authSvc, err := service.NewAuthService(ctx, service.Options{
 		Issuer:                   cfg.Issuer,
 		SkipApprovalScreen:       cfg.SkipApproval,
@@ -214,6 +217,7 @@ func main() {
 		RefreshTokenAbsoluteLife: refreshLife,
 		PasswordConnectorID:      cfg.PasswordConnector,
 		Revocation:               revStore,
+		Webhooks:                 webhookDispatcher,
 		Logger:                   logger,
 	}, store, reg)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"dex-auth/internal/adapter/connector"
+	"dex-auth/internal/adapter/webhook"
 	"dex-auth/internal/crypto"
 	"dex-auth/internal/domain"
 	"dex-auth/internal/service"
@@ -60,6 +61,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v2/refresh-tokens/{id}", s.revokeRefreshToken)
 	s.mux.HandleFunc("POST /api/v2/users/{user_id}/revoke-all", s.revokeAllUserSessions)
 	s.mux.HandleFunc("POST /api/v2/tokens/blacklist", s.blacklistJWT)
+
+	s.mux.HandleFunc("GET /api/v2/webhooks", s.listWebhooks)
+	s.mux.HandleFunc("POST /api/v2/webhooks", s.registerWebhook)
+	s.mux.HandleFunc("DELETE /api/v2/webhooks/{id}", s.deleteWebhook)
 
 	s.mux.HandleFunc("GET /api/v2/connectors", s.listConnectors)
 	s.mux.HandleFunc("POST /api/v2/connectors", s.createConnector)
@@ -241,6 +246,31 @@ func (s *Server) blacklistJWT(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"jti": in.JTI, "blacklisted": true})
+}
+
+func (s *Server) listWebhooks(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"webhooks": s.svc.ListWebhooks()})
+}
+
+func (s *Server) registerWebhook(w http.ResponseWriter, r *http.Request) {
+	var t webhook.Target
+	if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := s.svc.RegisterWebhook(t); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"status": "registered", "url": t.URL})
+}
+
+func (s *Server) deleteWebhook(w http.ResponseWriter, r *http.Request) {
+	if err := s.svc.DeleteWebhook(r.PathValue("id")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,7 @@ import (
 	"dex-auth/internal/adapter/connector/oidc"
 	"dex-auth/internal/adapter/grpcserver"
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
+	"dex-auth/internal/adapter/webhook"
 	"dex-auth/internal/observability"
 )
 
@@ -33,6 +34,7 @@ type Config struct {
 	StaticPasswords   []PasswordConfig        `json:"static_passwords"`
 	Connectors        []connector.Spec        `json:"connectors,omitempty"`
 	OIDCConnectors    []oidc.Config           `json:"oidc_connectors,omitempty"` // legacy alias
+	Webhooks          []webhook.Target        `json:"webhooks,omitempty"`
 }
 
 type RevocationConfig struct {

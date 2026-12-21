@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dex-auth/internal/adapter/connector"
+	"dex-auth/internal/adapter/webhook"
 	"dex-auth/internal/crypto"
 	"dex-auth/internal/domain"
 )
@@ -267,6 +268,29 @@ func (a *AdminService) RevokeAllUserSessions(ctx context.Context, userID string)
 // BlacklistJWT manually blacklists a specific JWT ID (jti) in Redis for ttl.
 func (a *AdminService) BlacklistJWT(ctx context.Context, jti string, ttl time.Duration) error {
 	return a.authSvc.BlacklistJWTByID(ctx, jti, ttl)
+}
+
+// --- Outbound Webhooks ---
+
+func (a *AdminService) ListWebhooks() []webhook.Target {
+	if a.authSvc.webhooks == nil {
+		return nil
+	}
+	return a.authSvc.webhooks.List()
+}
+
+func (a *AdminService) RegisterWebhook(t webhook.Target) error {
+	if a.authSvc.webhooks == nil {
+		return errors.New("webhook dispatcher is not initialized")
+	}
+	return a.authSvc.webhooks.Register(t)
+}
+
+func (a *AdminService) DeleteWebhook(id string) error {
+	if a.authSvc.webhooks == nil || !a.authSvc.webhooks.Delete(id) {
+		return domain.ErrNotFound
+	}
+	return nil
 }
 
 // --- Dynamic Connectors (Google, GitHub, Facebook, OIDC) ---
