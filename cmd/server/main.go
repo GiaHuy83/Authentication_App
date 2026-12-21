@@ -23,6 +23,7 @@ import (
 	"dex-auth/internal/adapter/console"
 	"dex-auth/internal/adapter/grpcserver"
 	httpadapter "dex-auth/internal/adapter/http"
+	"dex-auth/internal/adapter/mcp"
 	memrevocation "dex-auth/internal/adapter/revocation/memory"
 	redisrevocation "dex-auth/internal/adapter/revocation/redis"
 	"dex-auth/internal/adapter/storage/memory"
@@ -226,11 +227,15 @@ func main() {
 	authSvc.StartBackgroundLoops(ctx, time.Minute)
 
 	adminSvc := service.NewAdminService(store, authSvc, "1.0.0-clean")
+	var orgSvc *service.OrgService
+	if orgStore, ok := store.(domain.OrgStore); ok {
+		orgSvc = service.NewOrgService(orgStore)
+	}
 
 	// 4. Public OIDC/OAuth2 HTTP Server + Developer Console (/console)
 	// Wrapped with Request-ID, structured access log & panic recovery.
 	oidcHandler := httpadapter.NewServer(authSvc, cfg.FrontendName)
-	consoleHandler := console.NewHandler(adminSvc, cfg.FrontendName, cfg.Issuer, cfg.AdminToken)
+	consoleHandler := console.NewHandler(authSvc, adminSvc, orgSvc, cfg.FrontendName, cfg.Issuer, cfg.AdminToken)
 
 	rootMux := http.NewServeMux()
 	rootMux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +244,14 @@ func main() {
 	rootMux.Handle("/console", consoleHandler)
 	rootMux.Handle("/console/", consoleHandler)
 	rootMux.Handle("/", oidcHandler)
+
+	// Mount Remote Streamable HTTP MCP Server at /mcp (protected by ADMIN_TOKEN).
+	mcpHandler := mcp.NewServer(mcp.Config{
+		BaseURL:    cfg.Issuer,
+		AdminToken: cfg.AdminToken,
+		GuidePath:  "AI_GUIDE.md",
+	}, mcp.NewInProcessClient(rootMux))
+	rootMux.Handle("/mcp", mcpHandler)
 
 	publicHandler := observability.HTTPMiddleware(logger, "oidc-http", rootMux)
 	publicSrv := &http.Server{

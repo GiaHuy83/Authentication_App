@@ -359,18 +359,24 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 <main>
   <div id="toast" class="msg"></div>
 
-  <!-- Admin Token Unlock Gate -->
+  <!-- Developer OAuth Login Gate (Google / GitHub / OIDC + optional Admin Token fallback) -->
   <div id="gate" class="card auth-gate">
-    <h3 style="font-size:1.3rem;margin-bottom:0.4rem">Unlock Identity Console</h3>
+    <h3 style="font-size:1.35rem;margin-bottom:0.4rem">Sign in to Identity Console</h3>
     <p style="color:var(--muted);font-size:0.88rem;line-height:1.5;margin-top:0">
-      Enter your <code>ADMIN_TOKEN</code> to manage OAuth2 clients, upstream IdPs (Google, GitHub, Facebook), users, and active sessions &mdash; or launch the interactive OIDC Playground.
+      Authenticate with <strong>Google</strong>, <strong>GitHub</strong>, or any configured IdP to access your Developer account &amp; Organizations.
     </p>
-    <label for="tokenInput">Admin Bearer Token</label>
-    <input id="tokenInput" type="password" placeholder="dev-admin-token" onkeydown="if(event.key==='Enter')unlockConsole()">
-    <div class="row" style="margin-top:1.15rem">
-      <button class="btn" style="flex:1" onclick="unlockConsole()">Unlock Console &rarr;</button>
-      <button class="btn secondary" onclick="openPlaygroundOnly()">Playground Only</button>
+    <div id="providerButtons" style="margin:1.15rem 0 0.75rem"></div>
+    <div class="row" style="margin-bottom:1rem">
+      <button class="btn secondary" style="width:100%" onclick="openPlaygroundOnly()">Open OIDC Playground Without Signing In</button>
     </div>
+    <details style="border-top:1px solid var(--border);padding-top:0.85rem">
+      <summary style="cursor:pointer;font-size:0.8rem;color:var(--muted)">Bootstrap / Fallback with Admin Token</summary>
+      <label for="tokenInput">Admin Bearer Token</label>
+      <input id="tokenInput" type="password" placeholder="dev-admin-token" onkeydown="if(event.key==='Enter')unlockWithToken()">
+      <div class="row" style="margin-top:0.75rem">
+        <button class="btn secondary" style="width:100%" onclick="unlockWithToken()">Unlock with Admin Token &rarr;</button>
+      </div>
+    </details>
   </div>
 
   <!-- Main Workspace -->
@@ -382,6 +388,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 
     <div class="tabs">
       <button class="tab active" data-tab="overview" onclick="switchTab('overview')">Overview</button>
+      <button class="tab" data-tab="orgs" onclick="switchTab('orgs')">Organizations</button>
       <button class="tab" data-tab="clients" onclick="switchTab('clients')">OAuth2 Clients</button>
       <button class="tab" data-tab="connectors" onclick="switchTab('connectors')">Connectors (IdPs)</button>
       <button class="tab" data-tab="users" onclick="switchTab('users')">Users &amp; Sessions</button>
@@ -401,6 +408,56 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
         <h3>OIDC / OAuth 2.0 Discovery Endpoints</h3>
         <p style="color:var(--muted);font-size:0.86rem;margin-top:0">Plug these URLs directly into NextAuth, Auth.js, Spring Security, Kubernetes, Go, Python, or any OIDC client.</p>
         <div id="endpointList"></div>
+      </div>
+    </section>
+
+    <!-- TAB 1B: Organizations & Developer Team (Supabase PostgreSQL) -->
+    <section id="tab-orgs" class="panel">
+      <div class="grid">
+        <div class="card">
+          <h3>Create Organization</h3>
+          <p style="color:var(--muted);font-size:0.84rem;margin-top:0">Organizations &amp; developer accounts are persisted in Supabase PostgreSQL (<code>developers</code>, <code>organizations</code>, <code>org_members</code>).</p>
+          <label>Organization Name</label>
+          <input id="orgName" placeholder="Acme Engineering">
+          <label>Slug (optional)</label>
+          <input id="orgSlug" placeholder="acme-eng">
+          <div style="margin-top:1.1rem">
+            <button class="btn" onclick="createOrg()">Create Organization</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:0.5rem">
+            <h3 style="margin:0">Your Organizations</h3>
+            <button class="btn secondary sm" onclick="loadOrgs()">Refresh</button>
+          </div>
+          <div style="overflow:auto">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th><th></th></tr></thead>
+              <tbody id="orgsTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="orgMembersCard" class="card" style="display:none">
+        <div class="row" style="justify-content:space-between;margin-bottom:0.75rem">
+          <h3 style="margin:0">Members of <span id="activeOrgTitle"></span></h3>
+          <div class="row">
+            <input id="inviteEmail" placeholder="teammate@company.com" style="width:230px">
+            <select id="inviteRole" style="width:120px">
+              <option value="member">Member</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button class="btn sm" onclick="inviteMember()">Invite</button>
+          </div>
+        </div>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>Email</th><th>Name</th><th>Role</th><th></th></tr></thead>
+            <tbody id="membersTable"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -572,7 +629,9 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 
 <script>
 const ISSUER = {{.IssuerURL}} || window.location.origin;
-let adminToken = sessionStorage.getItem("aegis_admin_token") || "";
+let adminToken = sessionStorage.getItem("aegis_console_token") || "";
+let currentDev = null;
+let activeOrgID = "";
 let pgTokens = JSON.parse(sessionStorage.getItem("aegis_pg_tokens") || "null");
 
 function toast(msg, isErr) {
@@ -592,16 +651,58 @@ async function api(path, opts = {}) {
   return data;
 }
 
-async function unlockConsole() {
+async function loadLoginProviders() {
+  try {
+    const res = await fetch("/console/providers");
+    const data = await res.json();
+    const list = data.providers || [];
+    const wrap = document.getElementById("providerButtons");
+    if (!list.length) {
+      wrap.innerHTML = '<p style="color:var(--muted);font-size:0.84rem">No OAuth providers configured yet. Sign in with Admin Token below to add Google or GitHub.</p>';
+      return;
+    }
+    wrap.innerHTML = list.map(p =>
+      '<button class="btn" style="width:100%;margin-bottom:0.6rem;display:flex;justify-content:space-between;align-items:center" onclick="startConsoleOAuthLogin(\'' + esc(p.id) + '\')">' +
+      '<span>Continue with ' + esc(p.name) + '</span><span>&rarr;</span></button>'
+    ).join("");
+  } catch {}
+}
+
+async function startConsoleOAuthLogin(connectorID) {
+  const rand = crypto.getRandomValues(new Uint8Array(32));
+  const verifier = b64url(rand);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const challenge = b64url(digest);
+  const state = b64url(crypto.getRandomValues(new Uint8Array(12)));
+  sessionStorage.setItem("aegis_pg_verifier", verifier);
+  sessionStorage.setItem("aegis_pg_state", state);
+  sessionStorage.setItem("aegis_oauth_mode", "console_login");
+
+  const params = new URLSearchParams({
+    client_id: "aegis-playground",
+    redirect_uri: window.location.origin + "/console/callback",
+    response_type: "code",
+    scope: "openid email profile groups federated:id offline_access",
+    connector_id: connectorID,
+    state: state,
+    nonce: b64url(crypto.getRandomValues(new Uint8Array(12))),
+    code_challenge: challenge,
+    code_challenge_method: "S256"
+  });
+  window.location.href = "/auth?" + params.toString();
+}
+
+async function unlockWithToken() {
   adminToken = document.getElementById("tokenInput").value.trim();
   try {
-    await api("/version");
-    sessionStorage.setItem("aegis_admin_token", adminToken);
+    const me = await api("/me");
+    currentDev = me.developer;
+    sessionStorage.setItem("aegis_console_token", adminToken);
     enterWorkspace(true);
-    toast("Console unlocked", false);
+    toast("Signed in as " + (currentDev.email || "Admin"), false);
   } catch (e) {
     adminToken = "";
-    toast("Invalid admin token: " + e.message, true);
+    toast("Authentication failed: " + e.message, true);
   }
 }
 
@@ -612,13 +713,15 @@ function openPlaygroundOnly() {
 
 function lockConsole() {
   adminToken = "";
-  sessionStorage.removeItem("aegis_admin_token");
+  currentDev = null;
+  sessionStorage.removeItem("aegis_console_token");
   document.getElementById("workspace").style.display = "none";
   document.getElementById("gate").style.display = "block";
   const st = document.getElementById("authStatus");
   st.className = "pill";
   st.textContent = "Locked";
   document.getElementById("lockBtn").style.display = "none";
+  loadLoginProviders();
 }
 
 function enterWorkspace(unlocked) {
@@ -627,7 +730,8 @@ function enterWorkspace(unlocked) {
   const st = document.getElementById("authStatus");
   if (unlocked) {
     st.className = "pill live";
-    st.innerHTML = '<span class="dot"></span> Admin Active';
+    const label = currentDev && currentDev.email ? currentDev.email + " (" + currentDev.provider + ")" : "Authenticated";
+    st.innerHTML = '<span class="dot"></span> ' + esc(label);
   } else {
     st.className = "pill";
     st.textContent = "Playground Mode";
@@ -635,6 +739,7 @@ function enterWorkspace(unlocked) {
   document.getElementById("lockBtn").style.display = "inline-block";
   renderEndpoints();
   if (unlocked) {
+    loadOrgs();
     loadClients();
     loadConnectors();
     loadUsers();
@@ -643,6 +748,75 @@ function enterWorkspace(unlocked) {
   const cbHint = document.getElementById("connCallbackHint");
   if (cbHint) cbHint.textContent = ISSUER + "/callback";
   onConnTypeChange();
+}
+
+async function loadOrgs() {
+  try {
+    const data = await api("/orgs");
+    const list = data.organizations || [];
+    const rows = list.map(o =>
+      '<tr><td><strong>' + esc(o.name) + '</strong></td><td><code>' + esc(o.slug) + '</code></td>' +
+      '<td><button class="btn secondary sm" onclick="selectOrg(\'' + esc(o.id) + '\', \'' + esc(o.name) + '\')">Members</button></td></tr>'
+    ).join("");
+    document.getElementById("orgsTable").innerHTML = rows || '<tr><td colspan="3" style="color:var(--muted)">No organizations yet</td></tr>';
+    if (list.length && !activeOrgID) selectOrg(list[0].id, list[0].name);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function createOrg() {
+  try {
+    const org = await api("/orgs", {
+      method: "POST",
+      body: JSON.stringify({
+        name: document.getElementById("orgName").value.trim(),
+        slug: document.getElementById("orgSlug").value.trim()
+      })
+    });
+    document.getElementById("orgName").value = "";
+    document.getElementById("orgSlug").value = "";
+    toast("Organization created: " + org.name, false);
+    loadOrgs();
+    selectOrg(org.id, org.name);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function selectOrg(id, name) {
+  activeOrgID = id;
+  document.getElementById("activeOrgTitle").textContent = name;
+  document.getElementById("orgMembersCard").style.display = "block";
+  try {
+    const data = await api("/orgs/" + encodeURIComponent(id) + "/members");
+    const rows = (data.members || []).map(m =>
+      '<tr><td>' + esc(m.email) + '</td><td>' + esc(m.name) + '</td><td><span class="pill">' + esc(m.role) + '</span></td>' +
+      '<td><button class="btn danger sm" onclick="removeMember(\'' + esc(m.developer_id) + '\')">Remove</button></td></tr>'
+    ).join("");
+    document.getElementById("membersTable").innerHTML = rows || '<tr><td colspan="4" style="color:var(--muted)">No members</td></tr>';
+  } catch (e) { toast(e.message, true); }
+}
+
+async function inviteMember() {
+  if (!activeOrgID) return;
+  try {
+    await api("/orgs/" + encodeURIComponent(activeOrgID) + "/members", {
+      method: "POST",
+      body: JSON.stringify({
+        email: document.getElementById("inviteEmail").value.trim(),
+        role: document.getElementById("inviteRole").value
+      })
+    });
+    document.getElementById("inviteEmail").value = "";
+    toast("Developer invited to organization", false);
+    selectOrg(activeOrgID, document.getElementById("activeOrgTitle").textContent);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function removeMember(devID) {
+  if (!activeOrgID) return;
+  try {
+    await api("/orgs/" + encodeURIComponent(activeOrgID) + "/members/" + encodeURIComponent(devID), { method: "DELETE" });
+    toast("Member removed", false);
+    selectOrg(activeOrgID, document.getElementById("activeOrgTitle").textContent);
+  } catch (e) { toast(e.message, true); }
 }
 
 function switchTab(name) {
@@ -857,6 +1031,7 @@ function b64url(bytes) {
 }
 
 async function startPlaygroundLogin() {
+  sessionStorage.setItem("aegis_oauth_mode", "playground");
   const rand = crypto.getRandomValues(new Uint8Array(32));
   const verifier = b64url(rand);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -898,6 +1073,8 @@ async function handlePendingPlaygroundCallback() {
   const raw = sessionStorage.getItem("aegis_pg_callback");
   if (!raw) return;
   sessionStorage.removeItem("aegis_pg_callback");
+  const mode = sessionStorage.getItem("aegis_oauth_mode") || "playground";
+  sessionStorage.removeItem("aegis_oauth_mode");
   const cb = JSON.parse(raw);
   if (cb.error) {
     toast("OIDC error: " + cb.error + " " + (cb.error_description || ""), true);
@@ -918,6 +1095,19 @@ async function handlePendingPlaygroundCallback() {
     return;
   }
   showPlaygroundTokens(tok);
+  if (mode === "console_login") {
+    adminToken = tok.access_token;
+    sessionStorage.setItem("aegis_console_token", adminToken);
+    try {
+      const me = await api("/me");
+      currentDev = me.developer;
+      enterWorkspace(true);
+      toast("Signed in via " + (currentDev.provider || "OIDC") + " as " + currentDev.email, false);
+      return;
+    } catch (e) {
+      toast("Console auth failed: " + e.message, true);
+    }
+  }
   toast("OIDC PKCE login succeeded!", false);
 }
 
@@ -957,15 +1147,20 @@ function esc(s) {
 }
 
 (async function init() {
-  if (adminToken) {
-    try { await api("/version"); enterWorkspace(true); } catch { adminToken = ""; }
+  await loadLoginProviders();
+  await handlePendingPlaygroundCallback();
+  if (adminToken && !currentDev) {
+    try {
+      const me = await api("/me");
+      currentDev = me.developer;
+      enterWorkspace(true);
+    } catch { adminToken = ""; }
   }
   if (window.location.hash === "#playground") {
     if (document.getElementById("workspace").style.display === "none") enterWorkspace(false);
     switchTab("playground");
   }
   if (pgTokens) showPlaygroundTokens(pgTokens);
-  await handlePendingPlaygroundCallback();
 })();
 </script>
 </body>

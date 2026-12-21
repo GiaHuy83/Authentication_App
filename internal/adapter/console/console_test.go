@@ -2,63 +2,122 @@ package console_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"dex-auth/internal/adapter/connector"
+	"dex-auth/internal/adapter/connector/mock"
 	"dex-auth/internal/adapter/console"
 	"dex-auth/internal/adapter/storage/memory"
+	"dex-auth/internal/domain"
 	"dex-auth/internal/service"
 )
 
-func TestConsoleUIAndProtectedAPI(t *testing.T) {
+func TestConsoleUIProtectedAPIAndOIDCOrgAuth(t *testing.T) {
 	ctx := context.Background()
 	store := memory.New()
+	_ = store.CreateClient(ctx, domain.Client{
+		ID:           "aegis-playground",
+		Name:         "Aegis Playground",
+		Public:       true,
+		RedirectURIs: []string{"http://127.0.0.1:5556/console/callback"},
+	})
+
 	reg := connector.NewRegistry()
+	_ = reg.Register(mock.New("github", "GitHub"))
+
 	authSvc, err := service.NewAuthService(ctx, service.Options{Issuer: "http://127.0.0.1:5556"}, store, reg)
 	if err != nil {
 		t.Fatalf("NewAuthService: %v", err)
 	}
 	adminSvc := service.NewAdminService(store, authSvc, "1.0.0-test")
+	orgSvc := service.NewOrgService(store)
 
-	h := console.NewHandler(adminSvc, "Aegis Auth", "http://127.0.0.1:5556", "top-secret-admin")
+	h := console.NewHandler(authSvc, adminSvc, orgSvc, "Aegis Auth", "http://127.0.0.1:5556", "top-secret-admin")
 
-	// 1. GET /console serves HTML page.
+	// 1. GET /console serves HTML page & /console/providers lists GitHub.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/console", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Identity Console") {
 		t.Fatalf("expected Identity Console HTML, got code=%d", rec.Code)
 	}
+	recP := httptest.NewRecorder()
+	h.ServeHTTP(recP, httptest.NewRequest(http.MethodGet, "/console/providers", nil))
+	if recP.Code != http.StatusOK || !strings.Contains(recP.Body.String(), "GitHub") {
+		t.Fatalf("expected providers list with GitHub, got code=%d body=%s", recP.Code, recP.Body.String())
+	}
 
-	// 2. /console/api/version rejects missing token with 401.
+	// 2. /console/api/me rejects missing token with 401.
 	rec2 := httptest.NewRecorder()
-	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/console/api/version", nil))
+	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/console/api/me", nil))
 	if rec2.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 without admin token, got %d", rec2.Code)
+		t.Fatalf("expected 401 without token, got %d", rec2.Code)
 	}
 
-	// 3. /console/api/version succeeds with valid Bearer token.
-	req3 := httptest.NewRequest(http.MethodGet, "/console/api/version", nil)
-	req3.Header.Set("Authorization", "Bearer top-secret-admin")
-	rec3 := httptest.NewRecorder()
-	h.ServeHTTP(rec3, req3)
-	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), "1.0.0-test") {
-		t.Fatalf("expected 200 with version info, got code=%d body=%s", rec3.Code, rec3.Body.String())
+	// 3. Issue a real RS256 OIDC JWT via mock GitHub login and authenticate to /console/api/me!
+	authReq, err := authSvc.StartAuth(ctx, service.StartAuthInput{
+		ClientID:     "aegis-playground",
+		RedirectURI:  "http://127.0.0.1:5556/console/callback",
+		ResponseType: "code",
+		Scope:        "openid email profile federated:id",
+		ConnectorID:  "github",
+	})
+	if err != nil {
+		t.Fatalf("StartAuth: %v", err)
+	}
+	cbReq := httptest.NewRequest(http.MethodGet, "/callback?code=mock-code&state="+authReq.ID, nil)
+	if _, err := authSvc.HandleCallback(ctx, authReq.ID, cbReq); err != nil {
+		t.Fatalf("HandleCallback: %v", err)
+	}
+	appRes, err := authSvc.ApproveAuth(ctx, authReq.ID, true)
+	if err != nil {
+		t.Fatalf("ApproveAuth: %v", err)
+	}
+	tok, err := authSvc.ExchangeAuthCode(ctx, service.ExchangeCodeInput{
+		ClientID:    "aegis-playground",
+		Code:        appRes.AuthCode,
+		RedirectURI: "http://127.0.0.1:5556/console/callback",
+	})
+	if err != nil {
+		t.Fatalf("ExchangeAuthCode: %v", err)
 	}
 
-	// 4. GET /console/callback renders JS relay.
-	rec4 := httptest.NewRecorder()
-	h.ServeHTTP(rec4, httptest.NewRequest(http.MethodGet, "/console/callback?code=abc&state=xyz", nil))
-	if rec4.Code != http.StatusOK || !strings.Contains(rec4.Body.String(), "aegis_pg_callback") {
-		t.Fatalf("expected callback relay HTML, got code=%d", rec4.Code)
+	// Call /console/api/me with the OIDC Access JWT (NOT admin token!) -> auto-provisions developer + personal org.
+	reqMe := httptest.NewRequest(http.MethodGet, "/console/api/me", nil)
+	reqMe.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	recMe := httptest.NewRecorder()
+	h.ServeHTTP(recMe, reqMe)
+	if recMe.Code != http.StatusOK {
+		t.Fatalf("expected 200 with OIDC JWT, got %d body=%s", recMe.Code, recMe.Body.String())
+	}
+	var meResp struct {
+		Developer     domain.Developer      `json:"developer"`
+		Organizations []domain.Organization `json:"organizations"`
+	}
+	if err := json.Unmarshal(recMe.Body.Bytes(), &meResp); err != nil {
+		t.Fatalf("unmarshal /me: %v", err)
+	}
+	if meResp.Developer.Email != "jane.doe@example.com" || len(meResp.Organizations) != 1 {
+		t.Fatalf("expected auto-provisioned developer & personal org, got %+v", meResp)
 	}
 
-	// 5. Dynamic Connector creation & deletion via /console/api/connectors.
+	// 4. Invite a teammate to the organization using the OIDC JWT.
+	orgID := meResp.Organizations[0].ID
+	invReq := httptest.NewRequest(http.MethodPost, "/console/api/orgs/"+orgID+"/members", strings.NewReader(`{"email":"teammate@example.com","role":"admin"}`))
+	invReq.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	invRec := httptest.NewRecorder()
+	h.ServeHTTP(invRec, invReq)
+	if invRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 inviting member, got %d body=%s", invRec.Code, invRec.Body.String())
+	}
+
+	// 5. Dynamic Connector creation & deletion via /console/api/connectors with OIDC JWT.
 	createBody := `{"type":"github","id":"gh-dyn","name":"GitHub Dynamic","config":{"client_id":"cid","client_secret":"csec","redirect_uri":"http://127.0.0.1:5556/callback"}}`
 	req5 := httptest.NewRequest(http.MethodPost, "/console/api/connectors", strings.NewReader(createBody))
-	req5.Header.Set("Authorization", "Bearer top-secret-admin")
+	req5.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	rec5 := httptest.NewRecorder()
 	h.ServeHTTP(rec5, req5)
 	if rec5.Code != http.StatusCreated || !strings.Contains(rec5.Body.String(), `"persistent":true`) {
@@ -66,7 +125,7 @@ func TestConsoleUIAndProtectedAPI(t *testing.T) {
 	}
 
 	req6 := httptest.NewRequest(http.MethodDelete, "/console/api/connectors/gh-dyn", nil)
-	req6.Header.Set("Authorization", "Bearer top-secret-admin")
+	req6.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	rec6 := httptest.NewRecorder()
 	h.ServeHTTP(rec6, req6)
 	if rec6.Code != http.StatusNoContent {

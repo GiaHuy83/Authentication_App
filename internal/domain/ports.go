@@ -116,3 +116,17 @@ type RevocationStore interface {
 	// Ping checks backend health (used by /healthz/ready).
 	Ping(ctx context.Context) error
 }
+
+// OrgStore persists Developer accounts (Google/GitHub login) and Organization memberships.
+type OrgStore interface {
+	UpsertDeveloper(ctx context.Context, d Developer) (Developer, error)
+	GetDeveloperByID(ctx context.Context, id string) (Developer, error)
+	GetDeveloperByEmail(ctx context.Context, email string) (Developer, error)
+
+	CreateOrganization(ctx context.Context, org Organization) error
+	ListOrganizationsByDeveloper(ctx context.Context, developerID string) ([]Organization, error)
+
+	AddOrgMember(ctx context.Context, m OrgMember) error
+	ListOrgMembers(ctx context.Context, orgID string) ([]OrgMember, error)
+	RemoveOrgMember(ctx context.Context, orgID, developerID string) error
+}

@@ -228,6 +228,36 @@ type TokenIntrospectionResponse struct {
 	Permissions []string `json:"permissions,omitempty"`
 }
 
+// Developer represents a developer account signing into the Identity Console via Google/GitHub/OIDC.
+type Developer struct {
+	ID             string    `json:"id"`
+	Email          string    `json:"email"`
+	Name           string    `json:"name"`
+	Provider       string    `json:"provider"`
+	ProviderUserID string    `json:"provider_user_id"`
+	CreatedAt      time.Time `json:"created_at"`
+	LastLoginAt    time.Time `json:"last_login_at"`
+}
+
+// Organization represents a workspace/tenant owning OAuth2 clients and team members.
+type Organization struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Slug      string    `json:"slug"`
+	OwnerID   string    `json:"owner_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// OrgMember links a Developer to an Organization with a role (owner | admin | member).
+type OrgMember struct {
+	OrgID       string    `json:"org_id"`
+	DeveloperID string    `json:"developer_id"`
+	Email       string    `json:"email"`
+	Name        string    `json:"name,omitempty"`
+	Role        string    `json:"role"`
+	JoinedAt    time.Time `json:"joined_at"`
+}
+
 // DiscoveryDocument is served at /.well-known/openid-configuration.
 type DiscoveryDocument struct {
 	Issuer                            string   `json:"issuer"`

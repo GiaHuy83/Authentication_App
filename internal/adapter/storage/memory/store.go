@@ -21,6 +21,9 @@ type Store struct {
 	deviceTokens    map[string]domain.DeviceToken
 	passwords       map[string]domain.Password
 	connectors      map[string]domain.ConnectorRecord
+	developers      map[string]domain.Developer
+	organizations   map[string]domain.Organization
+	orgMembers      map[string]map[string]domain.OrgMember // orgID -> developerID -> OrgMember
 	keys            domain.SigningKeys
 }
 
@@ -36,6 +39,9 @@ func New() *Store {
 		deviceTokens:    make(map[string]domain.DeviceToken),
 		passwords:       make(map[string]domain.Password),
 		connectors:      make(map[string]domain.ConnectorRecord),
+		developers:      make(map[string]domain.Developer),
+		organizations:   make(map[string]domain.Organization),
+		orgMembers:      make(map[string]map[string]domain.OrgMember),
 	}
 }
 

@@ -117,6 +117,31 @@ func (s *Store) Migrate(ctx context.Context) error {
 			name TEXT NOT NULL,
 			config TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS developers (
+			id TEXT PRIMARY KEY,
+			email TEXT NOT NULL UNIQUE,
+			name TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			provider_user_id TEXT NOT NULL,
+			created_at BIGINT NOT NULL,
+			last_login_at BIGINT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS organizations (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			slug TEXT NOT NULL UNIQUE,
+			owner_id TEXT NOT NULL,
+			created_at BIGINT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS org_members (
+			org_id TEXT NOT NULL,
+			developer_id TEXT NOT NULL,
+			email TEXT NOT NULL,
+			name TEXT NOT NULL,
+			role TEXT NOT NULL,
+			joined_at BIGINT NOT NULL,
+			PRIMARY KEY (org_id, developer_id)
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
