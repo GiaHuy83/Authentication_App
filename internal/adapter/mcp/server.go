@@ -19,7 +19,7 @@ const protocolVersion = "2024-11-05"
 
 // Config configures the MCP server's connection to the running Auth App.
 type Config struct {
-	BaseURL    string // e.g. "https://authentication-app-2grm.onrender.com"
+	BaseURL    string // e.g. "https://<your-auth-app>.onrender.com"
 	AdminToken string // Bearer token for /console/api/*
 	GuidePath  string // optional path to AI_GUIDE.md for resources/read
 }

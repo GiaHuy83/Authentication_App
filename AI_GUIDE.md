@@ -124,7 +124,7 @@ Connect any AI IDE (Antigravity / Cursor / Claude Code / VS Code) directly to th
 {
   "mcpServers": {
     "aegis-auth": {
-      "url": "https://authentication-app-2grm.onrender.com/mcp",
+      "url": "https://<your-auth-app>.onrender.com/mcp",
       "headers": {
         "Authorization": "Bearer <YOUR_ADMIN_TOKEN>"
       }

@@ -80,7 +80,7 @@ func TestMCPServerStdioInitializeToolsAndSetupClient(t *testing.T) {
 
 func TestMCPServerStreamableHTTPTransport(t *testing.T) {
 	srv := mcp.NewServer(mcp.Config{
-		BaseURL:    "https://authentication-app-2grm.onrender.com",
+		BaseURL:    "https://auth.example.com",
 		AdminToken: "secret-mcp-token",
 	}, nil)
 

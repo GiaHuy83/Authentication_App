@@ -1,9 +1,9 @@
 {
   "mcpServers": {
     "aegis-auth": {
-      "url": "https://authentication-app-2grm.onrender.com/mcp",
+      "url": "https://<your-auth-app>.onrender.com/mcp",
       "headers": {
-        "Authorization": "Bearer my-secret-admin-key-2026"
+        "Authorization": "Bearer <YOUR_ADMIN_TOKEN>"
       }
     }
   }
