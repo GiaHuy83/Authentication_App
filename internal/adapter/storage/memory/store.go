@@ -25,6 +25,7 @@ type Store struct {
 	organizations   map[string]domain.Organization
 	orgMembers      map[string]map[string]domain.OrgMember // orgID -> developerID -> OrgMember
 	orgConfigs      map[string]domain.OrgConfig            // orgID -> OrgConfig
+	consents        map[string]map[string]bool             // "userID|clientID" -> scope -> approved
 	keys            domain.SigningKeys
 }
 
@@ -44,6 +45,7 @@ func New() *Store {
 		organizations:   make(map[string]domain.Organization),
 		orgMembers:      make(map[string]map[string]domain.OrgMember),
 		orgConfigs:      make(map[string]domain.OrgConfig),
+		consents:        make(map[string]map[string]bool),
 	}
 }
 

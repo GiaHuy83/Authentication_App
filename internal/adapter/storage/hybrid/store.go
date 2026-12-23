@@ -43,6 +43,20 @@ func New(persistent domain.Storage, kv KVStore, refreshTTL time.Duration) *Store
 	}
 }
 
+func (s *Store) HasUserConsent(ctx context.Context, userID, clientID string, scopes []string) (bool, error) {
+	if cs, ok := s.Storage.(domain.ConsentStore); ok {
+		return cs.HasUserConsent(ctx, userID, clientID, scopes)
+	}
+	return false, nil
+}
+
+func (s *Store) SaveUserConsent(ctx context.Context, userID, clientID string, scopes []string) error {
+	if cs, ok := s.Storage.(domain.ConsentStore); ok {
+		return cs.SaveUserConsent(ctx, userID, clientID, scopes)
+	}
+	return nil
+}
+
 func ttlUntil(exp time.Time, fallback time.Duration) time.Duration {
 	if !exp.IsZero() {
 		d := time.Until(exp)

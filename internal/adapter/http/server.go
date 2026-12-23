@@ -224,7 +224,7 @@ func (s *Server) proceedAfterLogin(w http.ResponseWriter, r *http.Request, reqID
 		s.renderErrorPage(w, err)
 		return
 	}
-	if s.svc.ShouldSkipApproval(req) {
+	if s.svc.ShouldSkipApprovalWithContext(r.Context(), req) {
 		res, err := s.svc.ApproveAuth(r.Context(), reqID, true)
 		if err != nil {
 			s.renderErrorPage(w, err)

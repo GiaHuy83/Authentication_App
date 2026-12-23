@@ -156,6 +156,9 @@ func applyCloudEnvOverrides(cfg *Config) {
 	if v := os.Getenv("ADMIN_TOKEN"); v != "" {
 		cfg.AdminToken = v
 	}
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("SKIP_APPROVAL_SCREEN"))); v == "true" || v == "1" {
+		cfg.SkipApproval = true
+	}
 	if v := os.Getenv("SUPER_ADMIN_EMAILS"); v != "" {
 		parts := strings.Split(v, ",")
 		cfg.SuperAdminEmails = nil

@@ -370,6 +370,22 @@ func (s *AuthService) ShouldSkipApproval(req domain.AuthRequest) bool {
 	return s.opts.SkipApprovalScreen && !req.ForceApprovalPrompt
 }
 
+// ShouldSkipApprovalWithContext checks global SkipApprovalScreen AND remembered 1-time user consent.
+func (s *AuthService) ShouldSkipApprovalWithContext(ctx context.Context, req domain.AuthRequest) bool {
+	if req.ForceApprovalPrompt {
+		return false
+	}
+	if s.opts.SkipApprovalScreen {
+		return true
+	}
+	if cs, ok := s.store.(domain.ConsentStore); ok && req.Claims.UserID != "" {
+		if granted, err := cs.HasUserConsent(ctx, req.Claims.UserID, req.ClientID, req.Scopes); err == nil && granted {
+			return true
+		}
+	}
+	return false
+}
+
 // ApprovalResult describes where to send the user after consent.
 type ApprovalResult struct {
 	IsOOB       bool
@@ -403,6 +419,11 @@ func (s *AuthService) ApproveAuth(ctx context.Context, authReqID string, approve
 				"state":             req.State,
 			}),
 		}, nil
+	}
+
+	// Remember one-time user consent so subsequent logins skip /approval automatically
+	if cs, ok := s.store.(domain.ConsentStore); ok && req.Claims.UserID != "" {
+		_ = cs.SaveUserConsent(ctx, req.Claims.UserID, req.ClientID, req.Scopes)
 	}
 
 	codeID, err := crypto.RandomToken(24)
