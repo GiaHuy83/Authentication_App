@@ -840,7 +840,7 @@ func (s *Store) DeletePassword(ctx context.Context, email string) error {
 func (s *Store) CreateConnector(ctx context.Context, c domain.ConnectorRecord) error {
 	_, err := s.db.ExecContext(ctx, s.rebind(
 		`INSERT INTO connectors (id, org_id, type, name, config) VALUES (?, ?, ?, ?, ?)`,
-	), c.ID, c.OrgID, c.Type, c.Name, string(c.Config))
+	), c.ID, c.OrgID, c.Type, c.Name, encryptConnectorConfig(c.Config))
 	return mapExecErr(err)
 }
 
@@ -853,7 +853,7 @@ func (s *Store) GetConnector(ctx context.Context, id string) (domain.ConnectorRe
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ConnectorRecord{}, domain.ErrNotFound
 	}
-	c.Config = []byte(cfg)
+	c.Config = decryptConnectorConfig(cfg)
 	return c, err
 }
 
@@ -870,7 +870,7 @@ func (s *Store) ListConnectors(ctx context.Context) ([]domain.ConnectorRecord, e
 		if err := rows.Scan(&c.ID, &c.OrgID, &c.Type, &c.Name, &cfg); err != nil {
 			return nil, err
 		}
-		c.Config = []byte(cfg)
+		c.Config = decryptConnectorConfig(cfg)
 		out = append(out, c)
 	}
 	return out, rows.Err()

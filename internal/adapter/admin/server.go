@@ -74,13 +74,28 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v2/discovery", s.getDiscovery)
 }
 
+func maskAdminClientSecret(c domain.Client) domain.Client {
+	if c.Secret != "" {
+		if len(c.Secret) > 4 {
+			c.Secret = "••••" + c.Secret[len(c.Secret)-4:]
+		} else {
+			c.Secret = "••••"
+		}
+	}
+	return c
+}
+
 func (s *Server) listClients(w http.ResponseWriter, r *http.Request) {
 	clients, err := s.svc.ListClients(r.Context())
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"clients": clients})
+	masked := make([]domain.Client, len(clients))
+	for i, c := range clients {
+		masked[i] = maskAdminClientSecret(c)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clients": masked})
 }
 
 func (s *Server) createClient(w http.ResponseWriter, r *http.Request) {

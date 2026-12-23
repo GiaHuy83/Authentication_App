@@ -399,6 +399,17 @@ func (h *Handler) handleSaveOrgConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, saved)
 }
 
+func maskClientSecret(c domain.Client) domain.Client {
+	if c.Secret != "" {
+		if len(c.Secret) > 4 {
+			c.Secret = "••••" + c.Secret[len(c.Secret)-4:]
+		} else {
+			c.Secret = "••••"
+		}
+	}
+	return c
+}
+
 func (h *Handler) handleIsolatedListClients(w http.ResponseWriter, r *http.Request) {
 	orgID, isRoot, err := h.resolveActiveOrg(r)
 	if err != nil {
@@ -411,13 +422,17 @@ func (h *Handler) handleIsolatedListClients(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if isRoot && orgID == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"clients": all})
+		masked := make([]domain.Client, len(all))
+		for i, c := range all {
+			masked[i] = maskClientSecret(c)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"clients": masked})
 		return
 	}
 	filtered := make([]domain.Client, 0)
 	for _, c := range all {
 		if c.OrgID == orgID {
-			filtered = append(filtered, c)
+			filtered = append(filtered, maskClientSecret(c))
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"clients": filtered})
