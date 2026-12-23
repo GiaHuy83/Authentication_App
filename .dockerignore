@@ -1,3 +1,5 @@
 .git
 *.md
+!AI_GUIDE.md
+!MCP_GUIDE.md
 *_test.go
