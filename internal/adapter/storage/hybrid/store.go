@@ -171,12 +171,53 @@ func (s *Store) GetRefreshToken(ctx context.Context, id string) (domain.RefreshT
 	return r, nil
 }
 
+type batchKVGetter interface {
+	MGetKV(ctx context.Context, keys []string) ([]string, error)
+}
+
 func (s *Store) ListRefreshTokens(ctx context.Context) ([]domain.RefreshToken, error) {
 	ids, err := s.kv.SMembersKV(ctx, "rt:index")
 	if err != nil {
 		return nil, err
 	}
 	out := make([]domain.RefreshToken, 0, len(ids))
+
+	if batcher, ok := s.kv.(batchKVGetter); ok {
+		const chunkSize = 100
+		for start := 0; start < len(ids); start += chunkSize {
+			end := start + chunkSize
+			if end > len(ids) {
+				end = len(ids)
+			}
+			chunkIDs := ids[start:end]
+			keys := make([]string, len(chunkIDs))
+			for i, id := range chunkIDs {
+				keys[i] = "rt:" + id
+			}
+			vals, err := batcher.MGetKV(ctx, keys)
+			if err != nil {
+				return nil, err
+			}
+			for i, id := range chunkIDs {
+				raw := ""
+				if i < len(vals) {
+					raw = vals[i]
+				}
+				if raw == "" {
+					_ = s.kv.SRemKV(ctx, "rt:index", id)
+					continue
+				}
+				var rt domain.RefreshToken
+				if err := json.Unmarshal([]byte(raw), &rt); err != nil {
+					_ = s.kv.SRemKV(ctx, "rt:index", id)
+					continue
+				}
+				out = append(out, rt)
+			}
+		}
+		return out, nil
+	}
+
 	for _, id := range ids {
 		rt, err := s.GetRefreshToken(ctx, id)
 		if err != nil {

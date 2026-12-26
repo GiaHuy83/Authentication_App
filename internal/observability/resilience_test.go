@@ -79,3 +79,56 @@ func TestResilienceRateLimitAndPrometheusMetrics(t *testing.T) {
 		t.Fatalf("expected 2 gRPC calls in Snapshot, got %+v", snap)
 	}
 }
+
+func TestMetricPathCardinalityAndIPBucketCap(t *testing.T) {
+	metrics := observability.NewMetrics()
+	handler := observability.ResilienceMiddleware(observability.ResilienceConfig{
+		MaxInFlight:       10,
+		RateLimitRPS:      5,
+		RateWindow:        time.Minute,
+		MaxTrackedIPs:     2,
+		TrustProxyHeaders: false,
+		Metrics:           metrics,
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+
+	// 1. Unknown scanner paths collapse to "/other" instead of growing map cardinality
+	for _, p := range []string{"/.env", "/wp-admin", "/random-scan-1", "/random-scan-2"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		req.Header.Set("X-Forwarded-For", "198.51.100.1")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+	}
+	snap := metrics.Snapshot()
+	if len(snap.Routes) != 1 || snap.Routes[0].Path != "/other" || snap.Routes[0].Count != 4 {
+		t.Fatalf("expected all unknown paths collapsed to /other (count=4), got %+v", snap.Routes)
+	}
+
+	// 2. Second distinct IP succeeds; 3rd distinct IP hits hard MaxTrackedIPs=2 cap with 429
+	req2 := httptest.NewRequest(http.MethodGet, "/auth", nil)
+	req2.Header.Set("X-Forwarded-For", "198.51.100.2")
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusNotFound {
+		t.Fatalf("2nd IP expected pass-through, got %d", rec2.Code)
+	}
+
+	req3 := httptest.NewRequest(http.MethodGet, "/auth", nil)
+	req3.Header.Set("X-Forwarded-For", "198.51.100.3")
+	rec3 := httptest.NewRecorder()
+	handler.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusTooManyRequests {
+		t.Fatalf("3rd IP beyond MaxTrackedIPs=2 expected 429, got %d", rec3.Code)
+	}
+
+	// 3. Spoofed CF-Connecting-IP is ignored when TrustProxyHeaders=false (uses X-Forwarded-For 198.51.100.2)
+	reqCF := httptest.NewRequest(http.MethodGet, "/auth", nil)
+	reqCF.Header.Set("CF-Connecting-IP", "198.51.100.99")
+	reqCF.Header.Set("X-Forwarded-For", "198.51.100.2")
+	recCF := httptest.NewRecorder()
+	handler.ServeHTTP(recCF, reqCF)
+	if recCF.Code != http.StatusNotFound {
+		t.Fatalf("expected spoofed CF-Connecting-IP to be ignored when TrustProxyHeaders=false, got %d", recCF.Code)
+	}
+}

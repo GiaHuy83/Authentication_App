@@ -414,6 +414,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
             <label class="row" style="margin-top:0.85rem;cursor:pointer">
               <input id="cfgSkipApproval" type="checkbox" style="width:auto"> Skip OAuth2 Consent / Approval Screen
             </label>
+            <p style="color:var(--muted);font-size:0.78rem;margin:0.45rem 0 0">Note: Per-organization overrides are persisted in the database for future per-tenant runtime enforcement; global server defaults currently apply to OIDC token minting.</p>
           </div>
           <div>
             <label>ID Token TTL (seconds)</label>

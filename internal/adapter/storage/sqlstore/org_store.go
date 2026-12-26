@@ -24,6 +24,28 @@ func (s *Store) UpsertDeveloper(ctx context.Context, d domain.Developer) (domain
 		d.LastLoginAt = now
 	}
 
+	if s.dialect == DialectPostgres {
+		var out domain.Developer
+		var createdUnix, lastLoginUnix int64
+		err := s.db.QueryRowContext(ctx, s.rebind(
+			`INSERT INTO developers (id, email, name, provider, provider_user_id, created_at, last_login_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (email) DO UPDATE SET
+			   name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE developers.name END,
+			   provider = CASE WHEN EXCLUDED.provider <> '' THEN EXCLUDED.provider ELSE developers.provider END,
+			   provider_user_id = CASE WHEN EXCLUDED.provider_user_id <> '' THEN EXCLUDED.provider_user_id ELSE developers.provider_user_id END,
+			   last_login_at = EXCLUDED.last_login_at
+			 RETURNING id, email, name, provider, provider_user_id, created_at, last_login_at`,
+		), d.ID, d.Email, d.Name, d.Provider, d.ProviderUserID, d.CreatedAt.Unix(), d.LastLoginAt.Unix()).
+			Scan(&out.ID, &out.Email, &out.Name, &out.Provider, &out.ProviderUserID, &createdUnix, &lastLoginUnix)
+		if err != nil {
+			return domain.Developer{}, err
+		}
+		out.CreatedAt = time.Unix(createdUnix, 0).UTC()
+		out.LastLoginAt = time.Unix(lastLoginUnix, 0).UTC()
+		return out, nil
+	}
+
 	var existing domain.Developer
 	var createdUnix, lastLoginUnix int64
 	err := s.db.QueryRowContext(ctx, s.rebind(

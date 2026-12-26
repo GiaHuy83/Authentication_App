@@ -11,11 +11,13 @@ import (
 
 // ResilienceConfig tunes per-instance concurrency shedding, rate limiting, and body limits.
 type ResilienceConfig struct {
-	MaxInFlight    int           // max concurrent requests per replica (default 200)
-	MaxBodyBytes   int64         // max HTTP body size in bytes (default 1 MiB)
-	RateLimitRPS   int           // requests allowed per IP per window (default 120)
-	RateWindow     time.Duration // rate-limit window (default 1 minute)
-	Metrics        *Metrics
+	MaxInFlight       int           // max concurrent requests per replica (default 200)
+	MaxBodyBytes      int64         // max HTTP body size in bytes (default 1 MiB)
+	RateLimitRPS      int           // requests allowed per IP per window (default 120)
+	RateWindow        time.Duration // rate-limit window (default 1 minute)
+	MaxTrackedIPs     int           // hard cap on tracked IP buckets (default 10000)
+	TrustProxyHeaders bool          // trust CF-Connecting-IP only when behind Cloudflare proxy
+	Metrics           *Metrics
 }
 
 type ipBucket struct {
@@ -42,6 +44,9 @@ func ResilienceMiddleware(cfg ResilienceConfig, next http.Handler) http.Handler 
 	if cfg.RateWindow <= 0 {
 		cfg.RateWindow = time.Minute
 	}
+	if cfg.MaxTrackedIPs <= 0 {
+		cfg.MaxTrackedIPs = 10000
+	}
 
 	sem := make(chan struct{}, cfg.MaxInFlight)
 
@@ -59,29 +64,48 @@ func ResilienceMiddleware(cfg ResilienceConfig, next http.Handler) http.Handler 
 		// Bypass rate-limiting & load-shedding for health checks and Prometheus scraping.
 		isProbe := r.URL.Path == "/healthz" || r.URL.Path == "/healthz/live" || r.URL.Path == "/healthz/ready" || r.URL.Path == "/metrics"
 
-		// 2. Per-IP Rate Limiting (respects X-Forwarded-For from Render/Nginx/Cloudflare LB).
+		// 2. Per-IP Rate Limiting (bounded map to prevent OOM under IP-spoof floods).
 		if !isProbe {
-			ip := realClientIP(r)
+			ip := realClientIP(r, cfg.TrustProxyHeaders)
 			now := time.Now()
 			rlMu.Lock()
 			b, ok := buckets[ip]
-			if !ok || now.After(b.resetAt) {
-				b = &ipBucket{count: 0, resetAt: now.Add(cfg.RateWindow)}
-				buckets[ip] = b
-			}
-			b.count++
-			remaining := cfg.RateLimitRPS - b.count
-			resetSec := int(time.Until(b.resetAt).Seconds())
+			exceeded := false
+			remaining := cfg.RateLimitRPS
+			resetSec := int(cfg.RateWindow.Seconds())
 			if resetSec < 1 {
 				resetSec = 1
 			}
-			exceeded := b.count > cfg.RateLimitRPS
-			if len(buckets) > 10000 {
-				for k, v := range buckets {
-					if now.After(v.resetAt) {
-						delete(buckets, k)
+			if !ok || now.After(b.resetAt) {
+				if !ok && len(buckets) >= cfg.MaxTrackedIPs {
+					for k, v := range buckets {
+						if now.After(v.resetAt) {
+							delete(buckets, k)
+						}
 					}
 				}
+				if !ok && len(buckets) >= cfg.MaxTrackedIPs {
+					// Hard cap reached with all active buckets unexpired: fail-closed with 429
+					exceeded = true
+					remaining = 0
+				} else {
+					b = &ipBucket{count: 1, resetAt: now.Add(cfg.RateWindow)}
+					buckets[ip] = b
+					remaining = cfg.RateLimitRPS - b.count
+					resetSec = int(time.Until(b.resetAt).Seconds())
+					if resetSec < 1 {
+						resetSec = 1
+					}
+					exceeded = b.count > cfg.RateLimitRPS
+				}
+			} else {
+				b.count++
+				remaining = cfg.RateLimitRPS - b.count
+				resetSec = int(time.Until(b.resetAt).Seconds())
+				if resetSec < 1 {
+					resetSec = 1
+				}
+				exceeded = b.count > cfg.RateLimitRPS
 			}
 			rlMu.Unlock()
 
@@ -141,10 +165,13 @@ func ResilienceMiddleware(cfg ResilienceConfig, next http.Handler) http.Handler 
 	})
 }
 
-// realClientIP extracts the originating client IP behind Render / Cloudflare / Nginx load balancers.
-func realClientIP(r *http.Request) string {
-	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
-		return cf
+// realClientIP extracts the originating client IP behind Render / Nginx load balancers.
+// Spoofable CF-Connecting-IP is only trusted when TrustProxyHeaders is explicitly enabled.
+func realClientIP(r *http.Request, trustProxyHeaders bool) string {
+	if trustProxyHeaders {
+		if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+			return cf
+		}
 	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		first := strings.TrimSpace(strings.Split(xff, ",")[0])

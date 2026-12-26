@@ -377,6 +377,9 @@ func initStorage(ctx context.Context, sc config.StorageConfig, skipEphemeral boo
 		if err != nil {
 			return nil, func() {}, err
 		}
+		db.SetMaxOpenConns(10)
+		db.SetMaxIdleConns(5)
+		db.SetConnMaxLifetime(5 * time.Minute)
 		st := sqlstore.New(db, sqlstore.Dialect(sc.Type))
 		st.SetSkipEphemeral(skipEphemeral)
 		if err := st.Migrate(ctx); err != nil {

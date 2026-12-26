@@ -24,6 +24,15 @@ func NewOrgService(store domain.OrgStore) *OrgService {
 	return &OrgService{store: store}
 }
 
+// GetDeveloperByEmail performs a read-only developer lookup by email.
+func (s *OrgService) GetDeveloperByEmail(ctx context.Context, email string) (domain.Developer, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return domain.Developer{}, domain.ErrNotFound
+	}
+	return s.store.GetDeveloperByEmail(ctx, email)
+}
+
 // SyncDeveloperFromJWT upserts the developer account from verified OIDC JWT claims
 // and auto-provisions a default Personal Organization on first login.
 func (s *OrgService) SyncDeveloperFromJWT(ctx context.Context, claims map[string]any) (domain.Developer, []domain.Organization, error) {

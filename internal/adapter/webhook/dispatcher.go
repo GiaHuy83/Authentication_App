@@ -10,12 +10,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
+
+const maxConcurrentDeliveries = 32
 
 // Target configures an outbound webhook subscriber (another app/service listening for auth events).
 type Target struct {
@@ -35,10 +40,12 @@ type Event struct {
 
 // Dispatcher asynchronously delivers signed HMAC-SHA256 webhook events with retries.
 type Dispatcher struct {
-	mu         sync.RWMutex
-	targets    map[string]Target
-	httpClient *http.Client
-	logger     *slog.Logger
+	mu               sync.RWMutex
+	targets          map[string]Target
+	httpClient       *http.Client
+	logger           *slog.Logger
+	sem              chan struct{}
+	allowPrivateURLs bool
 }
 
 // NewDispatcher creates a webhook Dispatcher preloaded with initial targets.
@@ -53,6 +60,7 @@ func NewDispatcher(initial []Target, httpClient *http.Client, logger *slog.Logge
 		targets:    make(map[string]Target, len(initial)),
 		httpClient: httpClient,
 		logger:     logger,
+		sem:        make(chan struct{}, maxConcurrentDeliveries),
 	}
 	for _, t := range initial {
 		if t.ID != "" && t.URL != "" {
@@ -62,10 +70,23 @@ func NewDispatcher(initial []Target, httpClient *http.Client, logger *slog.Logge
 	return d
 }
 
-// Register adds or updates a webhook subscriber at runtime.
+// SetAllowPrivateURLs toggles SSRF private/loopback IP checks (intended for local unit tests only).
+func (d *Dispatcher) SetAllowPrivateURLs(allow bool) {
+	d.mu.Lock()
+	d.allowPrivateURLs = allow
+	d.mu.Unlock()
+}
+
+// Register adds or updates a webhook subscriber at runtime after SSRF URL validation.
 func (d *Dispatcher) Register(t Target) error {
 	if t.URL == "" {
 		return fmt.Errorf("webhook url is required")
+	}
+	d.mu.RLock()
+	allowPrivate := d.allowPrivateURLs
+	d.mu.RUnlock()
+	if err := ValidateTargetURL(context.Background(), t.URL, allowPrivate); err != nil {
+		return err
 	}
 	if t.ID == "" {
 		t.ID = randomHex(8)
@@ -131,7 +152,19 @@ func (d *Dispatcher) Emit(eventType string, data map[string]any) {
 	}
 
 	for _, target := range matched {
-		go d.deliverWithRetry(target, ev, body)
+		t := target
+		select {
+		case d.sem <- struct{}{}:
+			go func() {
+				defer func() { <-d.sem }()
+				d.deliverWithRetry(t, ev, body)
+			}()
+		default:
+			d.logger.Warn("webhook concurrency cap reached, dropping delivery",
+				slog.String("target_id", t.ID),
+				slog.String("event", ev.Type),
+			)
+		}
 	}
 }
 
@@ -196,6 +229,12 @@ func (d *Dispatcher) deliverWithRetry(target Target, ev Event, body []byte) {
 }
 
 func (d *Dispatcher) deliverOnce(ctx context.Context, target Target, ev Event, body []byte) error {
+	d.mu.RLock()
+	allowPrivate := d.allowPrivateURLs
+	d.mu.RUnlock()
+	if err := ValidateTargetURL(ctx, target.URL, allowPrivate); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.URL, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -246,4 +285,59 @@ func randomHex(nBytes int) string {
 	b := make([]byte, nBytes)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// ValidateTargetURL enforces http/https scheme and blocks SSRF targets (loopback, private RFC1918/ULA,
+// link-local / cloud metadata 169.254.169.254, and local hostnames) unless allowPrivate is true.
+func ValidateTargetURL(ctx context.Context, rawURL string, allowPrivate bool) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("invalid webhook url: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("unsupported webhook scheme %q (must be http or https)", u.Scheme)
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return fmt.Errorf("webhook url missing host")
+	}
+	if allowPrivate {
+		return nil
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("webhook target host %q is blocked by SSRF policy", host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedIP(ip) {
+			return fmt.Errorf("webhook target IP %q is blocked by SSRF policy", host)
+		}
+		return nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	if err != nil {
+		// If DNS resolution fails at registration/delivery time, reject rather than fail-open
+		return fmt.Errorf("webhook host %q could not be resolved: %w", host, err)
+	}
+	for _, a := range addrs {
+		if isBlockedIP(a.IP) {
+			return fmt.Errorf("webhook host %q resolves to blocked IP %s", host, a.IP.String())
+		}
+	}
+	return nil
+}
+
+func isBlockedIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() ||
+		ip.IsUnspecified()
 }

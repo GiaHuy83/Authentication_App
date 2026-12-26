@@ -288,16 +288,27 @@ func (m *Metrics) Handler() http.Handler {
 	})
 }
 
-// normalizeMetricPath collapses dynamic path IDs to keep Prometheus label cardinality low.
+// normalizeMetricPath whitelists known routes and maps all unknown paths to "/other"
+// so 404 scanners cannot cause unbounded Prometheus label cardinality / OOM.
 func normalizeMetricPath(path string) string {
+	switch path {
+	case "/", "/.well-known/openid-configuration", "/keys", "/auth", "/callback",
+		"/approval", "/token", "/userinfo", "/revoke", "/introspect",
+		"/device/code", "/device", "/device/auth/verify",
+		"/console", "/docs", "/mcp", "/metrics",
+		"/healthz", "/healthz/live", "/healthz/ready":
+		return path
+	}
 	switch {
 	case strings.HasPrefix(path, "/auth/"):
 		return "/auth/:connector"
 	case strings.HasPrefix(path, "/console/api/"):
 		return "/console/api/*"
+	case strings.HasPrefix(path, "/console/"):
+		return "/console/*"
 	case strings.HasPrefix(path, "/api/v2/"):
 		return "/api/v2/*"
 	default:
-		return path
+		return "/other"
 	}
 }

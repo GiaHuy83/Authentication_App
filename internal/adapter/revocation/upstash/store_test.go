@@ -43,6 +43,16 @@ func TestUpstashRESTRevocationStore(t *testing.T) {
 			} else {
 				_ = json.NewEncoder(w).Encode(map[string]any{"result": nil})
 			}
+		case "MGET":
+			res := make([]any, len(args)-1)
+			for i, k := range args[1:] {
+				if v, ok := kv[k]; ok {
+					res[i] = v
+				} else {
+					res[i] = nil
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": res})
 		case "EXISTS":
 			if _, ok := kv[args[1]]; ok {
 				_ = json.NewEncoder(w).Encode(map[string]any{"result": 1})
@@ -105,5 +115,15 @@ func TestUpstashRESTRevocationStore(t *testing.T) {
 	ids, _ := st.ListUserRefreshTokenIDs(ctx, "dev-1")
 	if len(ids) != 1 || ids[0] != "rt-1" {
 		t.Fatalf("expected [rt-1], got %v", ids)
+	}
+
+	_ = st.SetKV(ctx, "rt:a", `{"id":"a"}`, time.Minute)
+	_ = st.SetKV(ctx, "rt:b", `{"id":"b"}`, time.Minute)
+	vals, err := st.MGetKV(ctx, []string{"rt:a", "rt:missing", "rt:b"})
+	if err != nil {
+		t.Fatalf("MGetKV: %v", err)
+	}
+	if len(vals) != 3 || vals[0] != `{"id":"a"}` || vals[1] != "" || vals[2] != `{"id":"b"}` {
+		t.Fatalf("unexpected MGetKV values: %#v", vals)
 	}
 }

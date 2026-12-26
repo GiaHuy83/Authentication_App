@@ -199,6 +199,34 @@ func (s *Store) GetKV(ctx context.Context, key string) (string, bool, error) {
 	return str, ok, nil
 }
 
+// MGetKV fetches multiple keys in a single Upstash MGET REST round-trip.
+// Missing keys are returned as empty strings at their corresponding index.
+func (s *Store) MGetKV(ctx context.Context, keys []string) ([]string, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	args := make([]string, 0, len(keys)+1)
+	args = append(args, "MGET")
+	for _, k := range keys {
+		args = append(args, s.prefix+k)
+	}
+	res, err := s.exec(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	arr, ok := res.([]any)
+	if !ok {
+		return nil, fmt.Errorf("upstash MGET returned unexpected type %T", res)
+	}
+	out := make([]string, len(keys))
+	for i := 0; i < len(arr) && i < len(out); i++ {
+		if str, ok := arr[i].(string); ok {
+			out[i] = str
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) DelKV(ctx context.Context, key string) (bool, error) {
 	res, err := s.exec(ctx, "DEL", s.prefix+key)
 	if err != nil {

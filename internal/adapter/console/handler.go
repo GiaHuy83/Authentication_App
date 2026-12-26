@@ -153,8 +153,16 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 			if err == nil {
 				var dev domain.Developer
 				if h.orgSvc != nil {
-					if synced, _, err := h.orgSvc.SyncDeveloperFromJWT(r.Context(), claims); err == nil {
-						dev = synced
+					email, _ := claims["email"].(string)
+					if email != "" {
+						if existing, err := h.orgSvc.GetDeveloperByEmail(r.Context(), email); err == nil {
+							dev = existing
+						}
+					}
+					if dev.ID == "" {
+						if synced, _, err := h.orgSvc.SyncDeveloperFromJWT(r.Context(), claims); err == nil {
+							dev = synced
+						}
 					}
 				}
 				if dev.ID == "" {
